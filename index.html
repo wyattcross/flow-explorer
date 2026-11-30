@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missouri Headwaters Gauge Map</title>
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<script src="gauges.js"></script>
+<script src="headwaters.js"></script>
+<style>
+  :root {
+    --bg:#f3f5f8; --panel:#ffffff; --ink:#18212d; --muted:#667085; --line:#e1e6ed; --line-strong:#cdd5df;
+    --accent:#2563eb; --accent-ink:#ffffff; --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.04); --tag:#eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1318; --panel:#181d25; --ink:#e7ebf1; --muted:#97a1b0; --line:#262e3a; --line-strong:#364152;
+            --accent:#5b9dff; --accent-ink:#0b1220; --shadow:none; --tag:#262e3a; }
+  }
+  * { box-sizing:border-box; }
+  html { color-scheme:light dark; }
+  body { margin:0; font:13.5px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+  header { padding:14px 22px 12px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.01em; }
+  header p { margin:3px 0 0; color:var(--muted); font-size:12.5px; max-width:900px; }
+  header a { color:var(--accent); text-decoration:none; font-weight:600; font-size:13px; }
+  header a:hover { text-decoration:underline; }
+  .navbtn { display:inline-flex; align-items:center; gap:8px; padding:9px 16px; border-radius:9px; background:var(--accent); color:var(--accent-ink) !important; font-weight:650 !important; font-size:14px !important; text-decoration:none !important; box-shadow:0 1px 2px rgba(16,24,40,.12); white-space:nowrap; }
+  .navbtn:hover { filter:brightness(1.08); }
+  .navlink { display:flex; align-items:center; justify-content:center; gap:7px; margin-top:8px; padding:7px 10px; border:1px solid var(--accent); border-radius:8px; color:var(--accent); font-weight:600; font-size:12.5px; text-decoration:none; }
+  .navlink:hover { background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  .wrap { display:grid; grid-template-columns:300px minmax(0,1fr); gap:14px; padding:14px; align-items:start; }
+  @media (max-width:860px){ .wrap{ grid-template-columns:1fr; } #side{ position:static !important; max-height:none !important; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); }
+  #side { padding:4px 14px 14px; position:sticky; top:14px; max-height:calc(100vh - 28px); overflow:auto; scrollbar-width:thin; }
+  .group { padding:12px 0; border-bottom:1px solid var(--line); }
+  .group:last-child { border-bottom:0; }
+  .group h2 { margin:0 0 8px; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); display:flex; justify-content:space-between; }
+  .group h2 .count { font-weight:500; text-transform:none; letter-spacing:0; }
+  .note { color:var(--muted); font-size:11.5px; line-height:1.4; margin-top:7px; }
+  .note:empty { display:none; }
+  button.primary { width:100%; padding:8px; border:0; border-radius:8px; background:var(--accent); color:var(--accent-ink); font:inherit; font-weight:600; cursor:pointer; margin-top:8px; }
+  button.primary:disabled { opacity:.4; cursor:not-allowed; }
+  button.small { padding:4px 9px; border:1px solid var(--line-strong); background:var(--panel); color:var(--ink); border-radius:6px; cursor:pointer; font:inherit; font-size:12px; }
+  button.small:hover { border-color:var(--accent); color:var(--accent); }
+  .sel { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; font-size:12.5px; }
+  .sel button { border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; line-height:1; }
+  .key { display:flex; align-items:center; gap:8px; padding:2px 0; font-size:12.5px; cursor:pointer; user-select:none; }
+  .key input { accent-color:var(--accent); margin:0; }
+  .dot { width:11px; height:11px; border-radius:50%; flex:none; }
+  .key .n { color:var(--muted); margin-left:auto; font-size:11.5px; }
+  .hwline { width:18px; height:0; border-top:3px solid #1e3a5f; box-shadow:0 0 0 2px #fff; flex:none; margin:0 0 0 -3px; }
+  .ring { width:11px; height:11px; border-radius:50%; border:2px solid #44505f; flex:none; }
+  #mapPanel { padding:4px; min-width:0; }
+  #map { height:max(560px, calc(100vh - 130px)); border-radius:8px; background:#e9edf2; }
+  .leaflet-tooltip { font:12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .leaflet-container { font:inherit; }
+  .seg { display:flex; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:2px; gap:2px; }
+  .seg button { flex:1; padding:5px 4px; border:0; border-radius:6px; background:transparent; color:var(--ink); cursor:pointer; font:inherit; font-size:12.5px; }
+  .seg button:hover:not(.on) { background:var(--line); }
+  .seg button.on { background:var(--accent); color:var(--accent-ink); font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Missouri Headwaters: USGS stream gauges</h1>
+    <p>Gauges with 10 or more years of daily discharge since 1950 in the Red Rock, Beaverhead, Ruby, Big Hole, Jefferson, Boulder, Madison and Gallatin basins. <b>Start here:</b> click up to 4 gauges, then open them in the flow explorer to compare measured and natural flows.</p>
+  </div>
+  <a class="navbtn" id="toExplorer" href="explorer.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-7"/></svg> Open flow explorer</a>
+</header>
+<div class="wrap">
+  <div class="panel" id="side">
+    <div class="group">
+      <h2>Basins <span class="count" id="shownCount"></span></h2>
+      <div id="keys"></div>
+      <div class="key" style="cursor:default"><span class="ring"></span> Dark ring: reservoirs upstream (from dam records)</div>
+      <div class="key" style="cursor:default"><span class="hwline"></span> Missouri Headwaters above Three Forks (14,000 sq mi)</div>
+      <div class="note">Marker size grows with drainage area. Hover for details; click a gauge to select it (up to 4).</div>
+    </div>
+    <div class="group">
+      <h2>Selected <span class="count" id="selCount"></span></h2>
+      <div id="selList"></div>
+      <button class="primary" id="open" disabled>Open in flow explorer</button>
+      <div class="note" id="selNote"></div>
+    </div>
+    <div class="group">
+      <h2>Background</h2>
+      <div class="seg" id="baseSeg">
+        <button data-v="topo" class="on">Topo</button>
+        <button data-v="imagery">Satellite</button>
+        <button data-v="none">None</button>
+      </div>
+      <div class="note" id="mapNote">Background maps: USGS The National Map. They need an internet connection; the gauge markers do not.</div>
+    </div>
+  </div>
+  <div class="panel" id="mapPanel"><div id="map"></div></div>
+</div>
+<script>
+const GAUGES = window.GAUGES;
+const BASINS = {"Gallatin":"#2563eb","Madison":"#059669","Jefferson":"#7c3aed","Beaverhead":"#db2777",
+                "Big Hole":"#0891b2","Ruby":"#ea580c","Boulder":"#4d7c0f","Red Rock":"#a16207"};
+const MAX_SEL = 4;
+const $ = id => document.getElementById(id);
+const state = { sel:[], hidden:new Set(), base:"topo" };
+const radius = g => 3 + 1.8*Math.log10((g.area_sqmi||20)+1);         // marker radius (px) grows with drainage area
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const info = g => `<b>${esc(g.short_name)}</b><br>USGS ${g.site} · ${g.basin}<br>`+
+  `${g.area_sqmi?Math.round(g.area_sqmi).toLocaleString()+" mi² drainage":"drainage area n/a"}<br>`+
+  `Daily data ${g.first_daily.slice(0,4)}–${g.last_daily.slice(0,4)} (${Math.round(g.daily_years)} yr)`+
+  (g.regulation_note?`<br>${esc(g.regulation_note)}`:"");
+
+// ---------- map (Leaflet: works when the page is opened straight from a file)
+const map = L.map("map", {zoomSnap:0.25});
+// Missouri Headwaters boundary (USGS WBD, HUC6 100200): a dark line on a white halo, drawn under the gauges
+map.createPane("outline"); map.getPane("outline").style.zIndex = 390; map.getPane("outline").style.pointerEvents = "none";
+const outline = window.HEADWATERS ? L.layerGroup([
+  L.geoJSON(window.HEADWATERS, {pane:"outline", interactive:false, style:{color:"#ffffff", weight:7, opacity:.85, fill:false}}),
+  L.geoJSON(window.HEADWATERS, {pane:"outline", interactive:false, style:{color:"#1e3a5f", weight:2.6, opacity:.95,
+    fillColor:"#1e3a5f", fillOpacity:.04, lineJoin:"round"}}),
+]).addTo(map) : null;
+map.fitBounds(window.HEADWATERS ? L.geoJSON(window.HEADWATERS).getBounds().pad(0.03)
+                                : L.latLngBounds(GAUGES.map(g=>[g.lat,g.lon])).pad(0.08));
+// Background tiles from USGS The National Map (public domain). OpenStreetMap's servers refuse pages opened from a file.
+const NM = s => `https://basemap.nationalmap.gov/arcgis/rest/services/${s}/MapServer/tile/{z}/{y}/{x}`;
+const attr = '<a href="https://www.usgs.gov/programs/national-geospatial-program/national-map">USGS The National Map</a>';
+const BASE = {
+  topo: L.tileLayer(NM("USGSTopo"), {maxZoom:16, attribution:attr}),
+  imagery: L.layerGroup([L.tileLayer(NM("USGSImageryOnly"), {maxZoom:16, attribution:attr}),
+                         L.tileLayer(NM("USGSHydroCached"), {maxZoom:16})]),       // rivers drawn over the imagery
+  none: L.layerGroup(),
+};
+BASE.topo.addTo(map);
+
+// one circle per gauge; dark ring = reservoirs upstream; thick black ring = selected
+const markers = {};
+GAUGES.forEach(g=>{
+  const m = L.circleMarker([g.lat,g.lon], {radius:radius(g), fillColor:BASINS[g.basin], fillOpacity:.92});
+  m.bindTooltip(info(g), {direction:"top", offset:[0,-radius(g)]});
+  m.on("click", ()=>toggle(g.site));
+  markers[g.site] = m;
+});
+function styleMarker(g){
+  const sel = state.sel.includes(g.site), dam = !!g.regulation_note;
+  markers[g.site].setStyle(sel ? {color:"#111827", weight:4, opacity:1}
+                               : dam ? {color:"#44505f", weight:3, opacity:.9} : {color:"#ffffff", weight:1, opacity:.9});
+  if(sel) markers[g.site].bringToFront();
+}
+
+// ---------- basin key (also shows / hides basins)
+const keys=$("keys");
+Object.entries(BASINS).forEach(([b,c])=>{
+  const n=GAUGES.filter(g=>g.basin===b).length; if(!n) return;
+  const lab=document.createElement("label"); lab.className="key";
+  lab.innerHTML=`<input type="checkbox" checked><span class="dot" style="background:${c}"></span>${b}<span class="n">${n}</span>`;
+  lab.querySelector("input").onchange=e=>{ e.target.checked?state.hidden.delete(b):state.hidden.add(b); draw(); };
+  keys.appendChild(lab);
+});
+
+// ---------- background switch
+document.querySelectorAll("#baseSeg button").forEach(b=>b.onclick=()=>{
+  map.removeLayer(BASE[state.base]); state.base=b.dataset.v; BASE[state.base].addTo(map);
+  document.querySelectorAll("#baseSeg button").forEach(x=>x.classList.toggle("on",x===b));
+});
+
+// ---------- selection
+function toggle(site){
+  const i=state.sel.indexOf(site);
+  if(i>=0) state.sel.splice(i,1);
+  else if(state.sel.length<MAX_SEL) state.sel.push(site);
+  else { $("selNote").textContent=`At most ${MAX_SEL} gauges can be opened together.`; return; }
+  $("selNote").textContent=""; draw();
+}
+$("open").onclick=()=>{ if(state.sel.length) location.href=`explorer.html#sites=${state.sel.join(",")}`; };
+
+// ---------- redraw markers and side panel
+function draw(){
+  GAUGES.forEach(g=>{
+    const show=!state.hidden.has(g.basin);
+    if(show && !map.hasLayer(markers[g.site])) markers[g.site].addTo(map);
+    if(!show && map.hasLayer(markers[g.site])) map.removeLayer(markers[g.site]);
+    styleMarker(g);
+  });
+  const vis=GAUGES.filter(g=>!state.hidden.has(g.basin));
+  const sel=state.sel.map(s=>GAUGES.find(g=>g.site===s)).filter(Boolean);
+  $("shownCount").textContent=`${vis.length} of ${GAUGES.length} gauges`;
+  $("selCount").textContent=state.sel.length?`${state.sel.length} of ${MAX_SEL}`:"";
+  $("selList").innerHTML=sel.length?"":'<div class="note">Click gauges on the map.</div>';
+  sel.forEach(g=>{ const d=document.createElement("div"); d.className="sel";
+    d.innerHTML=`<span>${esc(g.short_name)}<br><span class="note" style="margin:0">USGS ${g.site}</span></span><button title="Remove">✕</button>`;
+    d.querySelector("button").onclick=()=>toggle(g.site); $("selList").appendChild(d); });
+  $("open").disabled=!sel.length;
+  $("toExplorer").href = sel.length ? `explorer.html#sites=${state.sel.join(",")}` : "explorer.html";
+  $("open").textContent=sel.length>1?`Open ${sel.length} gauges stacked in flow explorer`:"Open in flow explorer";
+}
+try{ const p=new URLSearchParams(location.hash.replace(/^#/,""));
+  (p.get("sites")||"").split(",").filter(x=>markers[x]).slice(0,MAX_SEL).forEach(x=>state.sel.push(x)); }catch(e){}
+draw();
+</script>
+</body>
+</html>

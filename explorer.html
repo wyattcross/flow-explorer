@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missouri Headwaters Flow Explorer</title>
+<script src="plotly.min.js"></script>
+<script src="gauges.js"></script>
+<script src="data_updated.js"></script>
+<style>
+  :root {
+    --bg:#f3f5f8; --panel:#ffffff; --ink:#18212d; --muted:#667085; --line:#e1e6ed; --line-strong:#cdd5df;
+    --accent:#2563eb; --accent-ink:#ffffff; --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.04);
+    --grid:rgba(100,116,139,.13); --tag:#eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0f1318; --panel:#181d25; --ink:#e7ebf1; --muted:#97a1b0; --line:#262e3a; --line-strong:#364152;
+      --accent:#5b9dff; --accent-ink:#0b1220; --shadow:none; --grid:rgba(148,163,184,.14); --tag:#262e3a;
+    }
+  }
+  * { box-sizing:border-box; }
+  html { color-scheme:light dark; }
+  body { margin:0; font:13.5px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+  header { padding:14px 22px 12px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.01em; }
+  header p { margin:3px 0 0; color:var(--muted); font-size:12.5px; max-width:900px; }
+  header a { color:var(--accent); text-decoration:none; font-weight:600; font-size:13px; }
+  header a:hover { text-decoration:underline; }
+  .navbtn { display:inline-flex; align-items:center; gap:8px; padding:9px 16px; border-radius:9px; background:var(--accent); color:var(--accent-ink) !important; font-weight:650 !important; font-size:14px !important; text-decoration:none !important; box-shadow:0 1px 2px rgba(16,24,40,.12); white-space:nowrap; }
+  .navbtn:hover { filter:brightness(1.08); }
+  .navlink { display:flex; align-items:center; justify-content:center; gap:7px; margin-top:8px; padding:7px 10px; border:1px solid var(--accent); border-radius:8px; color:var(--accent); font-weight:600; font-size:12.5px; text-decoration:none; }
+  .navlink:hover { background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  .wrap { display:grid; grid-template-columns:var(--side,300px) 14px minmax(0,1fr); padding:14px; align-items:stretch; }
+  .wrap > #controls { align-self:start; }
+  @media (max-width:860px){ .wrap{ grid-template-columns:1fr; row-gap:14px; } #controls{ position:static !important; max-height:none !important; } #sideGrip{ display:none; } }
+  /* drag handles: chart width (between the panels) and chart height (under the chart) */
+  .grip { touch-action:none; user-select:none; -webkit-user-select:none; }
+  .grip:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:6px; }
+  #sideGrip { cursor:col-resize; position:relative; }
+  #sideGrip::before { content:""; position:absolute; top:0; bottom:0; left:6px; width:2px; border-radius:2px; background:transparent; transition:background .12s; }
+  #sideGrip:hover::before, #sideGrip.drag::before, #sideGrip:focus-visible::before { background:var(--accent); }
+  #heightGrip { cursor:row-resize; height:14px; margin:2px -8px -4px; display:flex; align-items:center; justify-content:center; border-top:1px solid var(--line); border-radius:0 0 10px 10px; }
+  #heightGrip span { width:44px; height:4px; border-radius:3px; background:var(--line-strong); transition:background .12s; }
+  #heightGrip:hover span, #heightGrip.drag span, #heightGrip:focus-visible span { background:var(--accent); }
+  body.resizing, body.resizing * { cursor:inherit !important; }
+  body.resizing.ew { cursor:col-resize; } body.resizing.ns { cursor:row-resize; }
+  body.resizing #chart { pointer-events:none; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); }
+  #controls { padding:4px 14px 14px; position:sticky; top:14px; max-height:calc(100vh - 28px); overflow:auto; scrollbar-width:thin; }
+  .group { padding:12px 0; border-bottom:1px solid var(--line); }
+  .group:last-of-type { border-bottom:0; }
+  .group h2 { margin:0 0 8px; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); display:flex; justify-content:space-between; align-items:baseline; }
+  .group h2 .count { font-weight:500; text-transform:none; letter-spacing:0; }
+  label.row { display:flex; gap:8px; align-items:flex-start; margin:5px 0; cursor:pointer; line-height:1.35; }
+  label.row input { margin:2px 0 0; accent-color:var(--accent); }
+  .seg { display:flex; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:2px; gap:2px; }
+  .seg button { flex:1; padding:5px 4px; border:0; border-radius:6px; background:transparent; color:var(--ink); cursor:pointer; font:inherit; font-size:12.5px; white-space:nowrap; }
+  .seg button:hover:not(.on) { background:var(--line); }
+  .seg button.on { background:var(--accent); color:var(--accent-ink); font-weight:600; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button.small { padding:4px 9px; border:1px solid var(--line-strong); background:var(--panel); color:var(--ink); border-radius:6px; cursor:pointer; font:inherit; font-size:12px; }
+  button.small:hover { border-color:var(--accent); color:var(--accent); }
+  /* gauge list */
+  #gSearch { width:100%; padding:6px 9px; border:1px solid var(--line-strong); border-radius:7px; background:var(--panel); color:var(--ink); font:inherit; font-size:12.5px; margin-bottom:6px; }
+  #gList { max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:8px; scrollbar-width:thin; }
+  .gHead { position:sticky; top:0; background:var(--tag); padding:3px 9px; font-size:11px; font-weight:650; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); z-index:1; }
+  .gRow { display:flex; align-items:flex-start; gap:7px; padding:5px 9px; border-top:1px solid var(--line); cursor:pointer; }
+  .gRow:hover { background:var(--tag); }
+  .gRow.sel { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+  .gRow input { margin:3px 0 0; accent-color:var(--accent); flex:none; }
+  .gRow .nm { font-size:12.5px; line-height:1.25; }
+  .gRow .sub { font-size:11px; color:var(--muted); }
+  .tag { display:inline-block; font-size:10px; line-height:1; padding:2px 4px; border-radius:4px; background:var(--tag); color:var(--muted); margin-left:4px; vertical-align:1px; }
+  .years { user-select:none; -webkit-user-select:none; display:grid; grid-template-columns:repeat(5,1fr); gap:3px; max-height:244px; overflow:auto; padding:1px; scrollbar-width:thin; }
+  .years button { padding:3px 0; font:inherit; font-size:12px; font-variant-numeric:tabular-nums; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:5px; cursor:pointer; }
+  .years button:hover:not(.on):not(.nodata) { border-color:var(--accent); }
+  .years button.on { color:#fff; border-color:transparent; font-weight:600; }
+  .years button.nonat { font-style:italic; }
+  .years button.nodata { opacity:.28; cursor:not-allowed; }
+  .rangeadd { display:flex; gap:5px; align-items:center; margin-top:8px; }
+  .rangeadd input { width:60px; padding:3px 6px; border:1px solid var(--line-strong); border-radius:6px; background:var(--panel); color:var(--ink); font:inherit; font-size:12px; }
+  .rangeadd span { color:var(--muted); }
+  .btns { display:flex; gap:5px; flex-wrap:wrap; margin-top:7px; }
+  .note { color:var(--muted); font-size:11.5px; line-height:1.4; margin-top:7px; }
+  .note:empty { display:none; }
+  #chartPanel { padding:6px 8px 4px; min-width:0; position:relative; }
+  .viewbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:4px 4px 2px; }
+  .viewbar .seg { flex:none; }
+  .viewbar .seg button { padding:5px 10px; }
+  .viewbar .note { margin:0; flex:1 1 260px; }
+  [hidden] { display:none !important; }
+  #loading { position:absolute; top:12px; right:16px; font-size:12px; color:var(--muted); display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Missouri Headwaters: measured flow vs. modeled natural flow</h1>
+    <p>USGS daily mean discharge plotted over monthly natural-flow estimates (USGS random-forest model, Miller et al. 2018; 1950–2015). Jefferson, Madison and Gallatin basins above Three Forks, MT.</p>
+  </div>
+  <a class="navbtn" data-map href="index.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg> Gauge map</a>
+</header>
+<div class="wrap">
+  <div class="panel" id="controls">
+    <div class="group">
+      <h2>Gauges <span class="count" id="gCount"></span></h2>
+      <input id="gSearch" type="search" placeholder="Search name, river or USGS number">
+      <div id="gList"></div>
+      <a class="navlink" data-map href="index.html"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg> Find gauges on the map</a>
+      <div class="note">Click a gauge to view it alone. Tick boxes to stack up to 4 gauges. <span class="tag">short</span> = under 20 years of daily data. <span class="tag">dam</span> = reservoirs upstream (from dam records; hover for names).</div>
+    </div>
+    <div class="group">
+      <h2>Years <span class="count" id="yrCount"></span></h2>
+      <div class="note" id="liveNote" style="margin:0 0 8px"></div>
+      <div class="years" id="years"></div>
+      <div class="rangeadd">
+        <input id="r0" type="number" min="1950" max="2099" placeholder="from">
+        <span>–</span>
+        <input id="r1" type="number" min="1950" max="2099" placeholder="to">
+        <button class="small" id="addRange">Add range</button>
+      </div>
+      <div class="btns">
+        <button class="small" id="clear">Clear</button>
+        <button class="small" id="recent">Last 5</button>
+        <button class="small" id="dry">Driest 3</button>
+        <button class="small" id="wet">Wettest 3</button>
+      </div>
+      <div class="note">Click, or press and drag across years to select several. Start the drag on a selected year to deselect. <i>Italic</i> years are after 2015 (no natural estimate); faded years have no daily data at the selected gauges.</div>
+    </div>
+    <div class="group" id="bandGroup">
+      <h2>Percentile band (all years)</h2>
+      <div class="seg" id="bandSeg">
+        <button data-v="natural">Natural</button>
+        <button data-v="measured">Measured</button>
+        <button data-v="both">Both</button>
+        <button data-v="none">None</button>
+      </div>
+      <div class="note" id="bandNote"></div>
+    </div>
+    <div class="group" id="showGroup">
+      <h2>Show</h2>
+      <label class="row"><input type="checkbox" id="oMeas" checked> Measured daily flow</label>
+      <label class="row"><input type="checkbox" id="oNat" checked> Natural monthly mean (selected years)</label>
+      <label class="row"><input type="checkbox" id="oSmooth" checked> Smooth monthly values</label>
+      <label class="row"><input type="checkbox" id="oLog"> Log scale</label>
+    </div>
+    <div class="group" id="yGroup">
+      <h2>Y-axis range</h2>
+      <div class="seg" id="ySeg">
+        <button data-v="full">Full record</button>
+        <button data-v="zoom">Zoomed in</button>
+        <button data-v="auto">Auto-fit</button>
+      </div>
+      <div class="note" id="yNote"></div>
+    </div>
+    <div class="note" id="status"></div>
+  </div>
+  <div class="grip" id="sideGrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Chart width" title="Drag to make the chart wider or narrower. Double-click to reset."></div>
+  <div class="panel" id="chartPanel"><div id="loading">Loading…</div>
+    <div class="viewbar">
+      <div class="seg" id="viewSeg" role="group" aria-label="Chart view">
+        <button data-v="flow">Flows</button>
+        <button data-v="diff" title="Measured minus modeled natural flow, by month, with percentiles across all years">Measured − natural</button>
+      </div>
+      <div class="seg" id="unitSeg" role="group" aria-label="Difference units">
+        <button data-v="cfs">cfs</button>
+        <button data-v="pct">% of natural</button>
+      </div>
+      <div class="note" id="diffNote"></div>
+    </div>
+    <div id="chart"></div>
+    <div class="grip" id="heightGrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Chart height" title="Drag to make the chart taller or shorter. Double-click to reset."><span></span></div></div>
+</div>
+<script>
+const GAUGES = window.GAUGES;
+const G = Object.fromEntries(GAUGES.map(g=>[g.site,g]));
+const DATA = s => (window.GAUGE_DATA||{})[s];
+const MAX_PANELS = 4;
+// Year colors: no oranges/ambers (reserved for the measured band); blues come last since the natural band is blue.
+const PALETTE = ["#dc2626","#059669","#7c3aed","#db2777","#334155","#0d9488","#4d7c0f","#c026d3","#0891b2","#2563eb"];
+const NAT_BAND  = {fill:"96,165,250",  edge:"29,78,216"};     // light blue, darker blue outline
+const MEAS_BAND = {fill:"232,150,30",  edge:"176,98,0"};      // amber
+const MONTH_LEN = [31,29,31,30,31,30,31,31,30,31,30,31];       // leap-year calendar, matches the data files
+const MONTH_START = MONTH_LEN.reduce((a,l,i)=>(a.push(i?a[i-1]+MONTH_LEN[i-1]:0),a),[]);
+const NAT_END = 2015;
+const BASIN_ORDER = ["Gallatin","Madison","Jefferson","Beaverhead","Big Hole","Ruby","Boulder","Red Rock"];
+const state = { sites:["06043500"], years:new Set(), band:"natural", yrange:"full", autoYear:true, view:"flow", unit:"cfs" };
+const THIS_YEAR = new Date().getFullYear();
+// the current year; for a gauge with no data this year (discontinued), its last year with data (data must be loaded)
+const latestYear = sites => { const ys=sites.filter(DATA).map(s=>Math.max(...Object.keys(DATA(s).daily).map(Number)));
+  return ys.includes(THIS_YEAR) ? THIS_YEAR : Math.max(...ys); };
+const STATS = {};                              // per-gauge flow statistics, filled in when a gauge's data loads
+const isLeap = y => (y%4===0 && y%100!==0) || y%400===0;
+const dateOf = idx => new Date(Date.UTC(2000,0,1+idx)).toISOString().slice(0,10);
+const hasDaily = (s,y) => !!(DATA(s) && DATA(s).daily[y]);
+const anyDaily = y => state.sites.some(s=>hasDaily(s,y));
+const allYears = []; for (let y=1950;y<=THIS_YEAR;y++) allYears.push(y);
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+
+// ---------- loading gauge data on demand (script tags, so this also works when opened from disk)
+const loading = {};
+function load(s){
+  if (DATA(s)) return Promise.resolve();
+  return loading[s] || (loading[s]=new Promise((res,rej)=>{
+    const sc=document.createElement("script"); sc.src=`data/${s}.js`;
+    sc.onload=()=>{ const v=[]; Object.values(DATA(s).daily).forEach(a=>a.forEach(x=>{ if(x!=null&&x>0) v.push(x); }));
+      v.sort((a,b)=>a-b);
+      // the axis must also fit the modeled natural flow, which can exceed anything measured below a dam
+      const natMax=Math.max(...Object.values(DATA(s).natural).map(a=>Math.max(...a)));
+      STATS[s]={max:Math.max(v[v.length-1],natMax), q99:Math.max(v[Math.floor(v.length*.99)],natMax*.9), min:v[0]};
+      liveUpdate(s); res(); };
+    sc.onerror=()=>rej(new Error("Could not load data for "+s)); document.head.appendChild(sc); }));
+}
+
+// ---------- live updates: when online, top up each gauge with the newest daily values from USGS
+// (USGS Water Data API). Nothing is saved; the stored data is the fallback when offline.
+const LIVE = {};                               // site -> {state, through, added, prov}
+const API = "https://api.waterdata.usgs.gov/ogcapi/v0/collections/daily/items";
+const DAY = 864e5;
+const idxOf = (m,d) => Math.round((Date.UTC(2000,m-1,d)-Date.UTC(2000,0,1))/DAY);   // slot on the leap-year calendar
+function storedThrough(s){
+  const d=DATA(s).daily, y=Math.max(...Object.keys(d).map(Number)), a=d[y]; let i=a.length-1;
+  while(i>=0 && a[i]==null) i--;
+  const dt=new Date(Date.UTC(2000,0,1+i));
+  return `${y}-${String(dt.getUTCMonth()+1).padStart(2,"0")}-${String(dt.getUTCDate()).padStart(2,"0")}`;
+}
+function liveUpdate(s){
+  if(LIVE[s]) return;
+  const through=storedThrough(s);
+  if(Date.parse(through) < Date.now()-365*DAY){ LIVE[s]={state:"inactive", through}; return; }   // gauge no longer reporting
+  LIVE[s]={state:"checking", through};
+  // also re-fetch the last 120 stored days, so recent provisional values pick up USGS revisions
+  const start=new Date(Date.parse(through)-120*DAY).toISOString().slice(0,10);
+  const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(), 20000);
+  fetch(`${API}?f=json&monitoring_location_id=USGS-${s}&parameter_code=00060&statistic_id=00003&time=${start}/..&limit=1000`,
+        {signal:ctl.signal})
+    .then(r=>{ if(!r.ok) throw new Error("USGS "+r.status); return r.json(); })
+    .then(j=>{
+      clearTimeout(timer);
+      let last=through, added=0, prov=false; const daily=DATA(s).daily;
+      (j.features||[]).forEach(f=>{
+        const p=f.properties, v=parseFloat(p.value), t=String(p.time).slice(0,10); if(!isFinite(v)) return;
+        const [Y,M,D]=t.split("-").map(Number);
+        if(!daily[Y]) daily[Y]=new Array(366).fill(null);
+        if(t>through) added++;
+        daily[Y][idxOf(M,D)]=v;
+        if(t>last) last=t;
+        if(t>through && p.approval_status!=="Approved") prov=true; });
+      LIVE[s]={state:"ok", through:last, added, prov};
+      if(state.yearsAuto && state.sites.includes(s)) state.years=new Set([latestYear(state.sites)]);
+      if(state.sites.includes(s)) render();
+    })
+    .catch(()=>{ clearTimeout(timer); LIVE[s]={state:"failed", through}; if(state.sites.includes(s)) render(); });
+}
+const fmtDate = t => new Date(t+"T00:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+function liveNote(){
+  const L=state.sites.map(s=>LIVE[s]).filter(Boolean); if(!L.length) return "";
+  const active=L.filter(x=>x.state!=="inactive");
+  if(!active.length) return `This gauge's record ends ${fmtDate(L[0].through)}.`;
+  if(active.some(x=>x.state==="checking")) return "Checking USGS for newer data…";
+  const latest=active.map(x=>x.through).sort().at(-1);
+  if(active.every(x=>x.state==="failed")) return `Offline or USGS unreachable: showing stored data through ${fmtDate(latest)}.`;
+  const added=active.reduce((a,x)=>a+(x.added||0),0), prov=active.some(x=>x.prov);
+  return `Live from USGS: data through ${fmtDate(latest)}`+(added?` (${added} newer day${added>1?"s":""} than stored`+(prov?"; recent days provisional":"")+")":"")+"."+
+    (active.some(x=>x.state==="failed")?" Some gauges show stored data only.":"");
+}
+
+let token=0;
+function go(){                                 // load whatever is needed, then draw
+  const t=++token, need=state.sites.filter(s=>!DATA(s));
+  const show=()=>{                             // open on the latest year with data, unless years were chosen
+    if(state.autoYear){ state.years=new Set([latestYear(state.sites)]); state.autoYear=false; state.yearsAuto=true; }
+    render(); };
+  if (!need.length) return show();
+  $("loading").style.display="block";
+  Promise.all(need.map(load)).then(()=>{ if(t===token){ $("loading").style.display="none"; show(); } })
+    .catch(e=>{ $("loading").textContent=e.message; });
+}
+
+function colorFor(y) {                         // stable color per selected year, in sorted order
+  const sorted=[...state.years].sort((a,b)=>a-b);
+  return PALETTE[sorted.indexOf(y)%PALETTE.length];
+}
+function annualMean(s,y){                      // for the dry/wet quick buttons: natural annual mean
+  const n=DATA(s)&&DATA(s).natural[y]; return n? n.reduce((a,b)=>a+b,0)/12 : null;
+}
+
+// ---------- gauge list
+const gList=$("gList");
+BASIN_ORDER.forEach(b=>{
+  const members=GAUGES.filter(g=>g.basin===b).sort((a,c)=>a.site.localeCompare(c.site));
+  if(!members.length) return;
+  const head=document.createElement("div"); head.className="gHead"; head.textContent=b; head.dataset.basin=b; gList.appendChild(head);
+  members.forEach(g=>{
+    const row=document.createElement("div"); row.className="gRow"; row.dataset.site=g.site;
+    row.dataset.search=`${g.short_name} ${g.site} ${g.basin}`.toLowerCase();
+    const cb=document.createElement("input"); cb.type="checkbox"; cb.title="Add to stacked view";
+    const yrs=`${g.first_daily.slice(0,4)}–${g.last_daily.slice(0,4)}`;
+    const area=g.area_sqmi?`${Math.round(g.area_sqmi).toLocaleString()} mi² · `:"";
+    row.innerHTML=`<div><div class="nm"></div><div class="sub">${area}${yrs}</div></div>`;
+    row.querySelector(".nm").innerHTML=`${g.short_name.replace(/&/g,"&amp;")}`+
+      (g.short_record?`<span class="tag">short</span>`:"")+
+      (g.regulation_note?`<span class="tag" title="${g.regulation_note}">dam</span>`:"");
+    row.prepend(cb);
+    cb.onclick=e=>{ e.stopPropagation(); toggleSite(g.site); };
+    row.onclick=()=>{ state.sites=[g.site]; state.autoYear=true; go(); };   // clicking a site shows the current year
+    gList.appendChild(row); });
+});
+$("gSearch").oninput=e=>{
+  const q=e.target.value.trim().toLowerCase();
+  gList.querySelectorAll(".gRow").forEach(r=>r.style.display=(!q||r.dataset.search.includes(q))?"":"none");
+  gList.querySelectorAll(".gHead").forEach(h=>{
+    const any=[...gList.querySelectorAll(".gRow")].some(r=>r.style.display!=="none" && G[r.dataset.site].basin===h.dataset.basin);
+    h.style.display=any?"":"none"; });
+};
+function toggleSite(s){
+  const i=state.sites.indexOf(s);
+  if(i>=0){ if(state.sites.length>1) state.sites.splice(i,1); }
+  else if(state.sites.length<MAX_PANELS) state.sites.push(s);
+  else $("status").textContent=`At most ${MAX_PANELS} gauges can be stacked.`;
+  go();
+}
+
+// ---------- other controls
+document.querySelectorAll("#bandSeg button").forEach(b=>b.onclick=()=>{state.band=b.dataset.v; go();});
+document.querySelectorAll("#ySeg button").forEach(b=>b.onclick=()=>{state.yrange=b.dataset.v; go();});
+document.querySelectorAll("#viewSeg button").forEach(b=>b.onclick=()=>{state.view=b.dataset.v; go();});
+document.querySelectorAll("#unitSeg button").forEach(b=>b.onclick=()=>{state.unit=b.dataset.v; go();});
+["oMeas","oNat","oLog","oSmooth"].forEach(id=>$(id).onchange=go);
+
+const yearsEl=$("years");
+allYears.forEach(y=>{ const b=document.createElement("button"); b.textContent=y; b.dataset.y=y;
+  if (y>NAT_END) b.classList.add("nonat");
+  // Press on a year and drag across others to select them; start the drag on a selected year to deselect instead.
+  b.onmousedown=e=>{ if(e.button!==0) return; e.preventDefault();
+    drag={mode:state.years.has(y)?"remove":"add", last:y}; applyDrag(y); };
+  b.onmouseenter=()=>{ if(drag) applyDrag(y); };
+  b.onclick=e=>{ if(e.detail===0){ drag={mode:state.years.has(y)?"remove":"add"}; applyDrag(y); drag=null; } };  // keyboard
+  yearsEl.appendChild(b); });
+let drag=null, renderQueued=false;
+function applyDrag(y){
+  const a=Math.min(y,drag.last??y), z=Math.max(y,drag.last??y);   // fill in any years skipped by a fast mouse move
+  for(let k=a;k<=z;k++){ if(!anyDaily(k)) continue;
+    drag.mode==="add"?state.years.add(k):state.years.delete(k); }
+  drag.last=y; state.yearsAuto=false;
+  if(!renderQueued){ renderQueued=true; requestAnimationFrame(()=>{ renderQueued=false; render(); }); }
+}
+window.addEventListener("mouseup",()=>{ drag=null; });
+window.addEventListener("blur",()=>{ drag=null; });
+$("clear").onclick=()=>{state.years.clear(); state.yearsAuto=false; go();};
+$("recent").onclick=()=>{state.yearsAuto=false; state.years=new Set([0,1,2,3,4].map(k=>THIS_YEAR-k).filter(anyDaily)); go();};
+const pickRank=(asc)=>{ const s=state.sites[0];
+  const ys=allYears.filter(y=>annualMean(s,y)!=null && hasDaily(s,y)).sort((a,b)=>annualMean(s,a)-annualMean(s,b));
+  state.years=new Set(asc?ys.slice(0,3):ys.slice(-3)); state.yearsAuto=false; go(); };
+$("dry").onclick=()=>pickRank(true);
+$("wet").onclick=()=>pickRank(false);
+$("addRange").onclick=()=>{
+  let a=+$("r0").value, b=+$("r1").value;
+  if(!a||!b) return; if(a>b)[a,b]=[b,a];
+  for(let y=Math.max(a,1950);y<=Math.min(b,THIS_YEAR);y++) if(anyDaily(y)) state.years.add(y);
+  state.yearsAuto=false;
+  go(); };
+let resizeTimer; window.addEventListener("resize",()=>{ clearTimeout(resizeTimer); resizeTimer=setTimeout(go,200); });
+
+// ---------- resizing the chart by dragging: width (divider between the panels) and height (grip under the chart)
+// SIZE.side = controls column width in px; SIZE.panel = height of each gauge's plot in px. null = automatic.
+// Remembered in this browser only; double-click a handle (or press Home on it) to go back to automatic.
+const SIZE_KEY="mh-explorer-size", SIDE_MIN=220, SIDE_MAX=560, PANEL_MIN=180, PANEL_MAX=1400;
+const SIZE=(()=>{ try{ const v=JSON.parse(localStorage.getItem(SIZE_KEY)||"{}"); return {side:v.side||null,panel:v.panel||null}; }catch(e){ return {side:null,panel:null}; } })();
+const saveSize=()=>{ try{ localStorage.setItem(SIZE_KEY,JSON.stringify(SIZE)); }catch(e){} };
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const applySide=()=>{ document.querySelector(".wrap").style.setProperty("--side",SIZE.side?SIZE.side+"px":"300px"); };
+applySide();
+let LAST=null;                               // {H, M, n} of the last full draw (set in draw)
+const chartPanels=()=>LAST?LAST.n:1;
+// the per-gauge plot height currently drawn (automatic or set)
+const currentPanel=()=>LAST?(LAST.H-LAST.M.t-LAST.M.b+(LAST.n>1?20:0))/LAST.n:420;
+let rafPending=false;
+function liveResize(axis){                   // cheap redraw while dragging; a full redraw follows on release
+  if(rafPending) return; rafPending=true;
+  requestAnimationFrame(()=>{ rafPending=false; const el=$("chart"); if(!LAST) return;
+    if(axis==="y") Plotly.relayout(el,{height:LAST.M.t+LAST.M.b+LAST.n*SIZE.panel-(LAST.n>1?20:0)});
+    else Plotly.Plots.resize(el); });
+}
+function makeGrip(el, axis){                 // axis "x": width divider; "y": height grip
+  let start=null;
+  el.addEventListener("pointerdown",ev=>{
+    if(ev.button!==0) return; ev.preventDefault(); el.setPointerCapture(ev.pointerId);
+    start={p:axis==="x"?ev.clientX:ev.clientY,
+           v:axis==="x"?$("controls").getBoundingClientRect().width:currentPanel()};
+    el.classList.add("drag"); document.body.classList.add("resizing",axis==="x"?"ew":"ns"); });
+  el.addEventListener("pointermove",ev=>{
+    if(!start) return;
+    const d=(axis==="x"?ev.clientX:ev.clientY)-start.p;
+    if(axis==="x"){ SIZE.side=Math.round(clamp(start.v+d,SIDE_MIN,SIDE_MAX)); applySide(); }
+    else SIZE.panel=Math.round(clamp(start.v+d/chartPanels(),PANEL_MIN,PANEL_MAX));
+    liveResize(axis); });
+  const end=()=>{ if(!start) return; start=null; el.classList.remove("drag");
+    document.body.classList.remove("resizing","ew","ns"); saveSize(); go(); };
+  el.addEventListener("pointerup",end); el.addEventListener("pointercancel",end);
+  el.addEventListener("dblclick",()=>{ if(axis==="x"){ SIZE.side=null; applySide(); } else SIZE.panel=null; saveSize(); go(); });
+  el.addEventListener("keydown",ev=>{                     // arrow keys nudge, Shift for bigger steps, Home resets
+    const step=ev.shiftKey?60:15;
+    const keys=axis==="x"?{ArrowLeft:-step,ArrowRight:step}:{ArrowUp:-step,ArrowDown:step};
+    if(ev.key==="Home"){ if(axis==="x"){ SIZE.side=null; applySide(); } else SIZE.panel=null; }
+    else if(ev.key in keys){
+      if(axis==="x"){ SIZE.side=clamp(($("controls").getBoundingClientRect().width)+keys[ev.key],SIDE_MIN,SIDE_MAX); applySide(); }
+      else SIZE.panel=clamp(currentPanel()+keys[ev.key]/chartPanels(),PANEL_MIN,PANEL_MAX);
+    } else return;
+    ev.preventDefault(); saveSize(); go(); });
+}
+makeGrip($("sideGrip"),"x");
+makeGrip($("heightGrip"),"y");
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>go());
+
+// ---------- plotting helpers
+function monthStep(vals){                      // 12 monthly values -> step-line x/y over a leap-year calendar
+  const x=[],y=[];
+  vals.forEach((v,m)=>{ x.push(dateOf(MONTH_START[m]),dateOf(MONTH_START[m]+MONTH_LEN[m]-1)); y.push(v,v); });
+  return {x,y};
+}
+// Monotone cubic (PCHIP) through mid-month points: smooth, but never overshoots the monthly values.
+function pchip(xs,ys,xq){
+  const n=xs.length, h=[], d=[];
+  for(let i=0;i<n-1;i++){ h.push(xs[i+1]-xs[i]); d.push((ys[i+1]-ys[i])/h[i]); }
+  const m=new Array(n).fill(0);
+  for(let i=1;i<n-1;i++){
+    if(d[i-1]*d[i]>0){ const w1=2*h[i]+h[i-1], w2=h[i]+2*h[i-1]; m[i]=(w1+w2)/(w1/d[i-1]+w2/d[i]); }
+  }
+  m[0]=d[0]; m[n-1]=d[n-2];
+  return xq.map(x=>{
+    let i=0; while(i<n-2 && x>xs[i+1]) i++;
+    const t=(x-xs[i])/h[i], t2=t*t, t3=t2*t;
+    return (2*t3-3*t2+1)*ys[i]+(t3-2*t2+t)*h[i]*m[i]+(-2*t3+3*t2)*ys[i+1]+(t3-t2)*h[i]*m[i+1];
+  });
+}
+const MID=MONTH_START.map((s,i)=>s+(MONTH_LEN[i]-1)/2);
+const DAYS=Array.from({length:366},(_,i)=>i);
+// vals: 12 monthly values; prevDec/nextJan: neighbouring months so the curve is continuous across year ends
+function curve(vals,prevDec,nextJan){
+  if(!$("oSmooth").checked) return monthStep(vals);
+  const xs=[MID[11]-366,...MID,MID[0]+366], ys=[prevDec,...vals,nextJan];
+  return {x:DAYS.map(dateOf), y:pchip(xs,ys,DAYS)};
+}
+function natCurve(s,y){                        // natural series for year y, borrowing Dec(y-1) / Jan(y+1) when available
+  const N=DATA(s).natural, v=N[y];
+  return curve(v, N[y-1]?N[y-1][11]:v[11], N[y+1]?N[y+1][0]:v[0]);
+}
+function dailyTrace(s,y){
+  const arr=DATA(s).daily[y]; const x=[],q=[];
+  arr.forEach((v,i)=>{ if(i===59 && !isLeap(y)) return; x.push(dateOf(i)); q.push(v); });
+  return {x,q};
+}
+// A shaded P10-P90 band with a very faint, slightly darker line along each edge.
+function band(x,lo,hi,col,name,group){
+  const edge={width:.9,color:`rgba(${col.edge},.42)`};
+  return [
+    {x,y:lo,mode:"lines",line:edge,hoverinfo:"skip",showlegend:false,legendgroup:group},
+    {x,y:hi,mode:"lines",line:edge,fill:"tonexty",fillcolor:`rgba(${col.fill},.2)`,name,legendgroup:group,hoverinfo:"skip"}
+  ];
+}
+function traces(s, axis, unified, shown){
+  const T=[]; const o=id=>$(id).checked, d=DATA(s);
+  const xa=axis==1?"x":"x"+axis, ya=axis==1?"y":"y"+axis;
+  const add=t=>{ t.xaxis=xa; t.yaxis=ya;
+    // legend entries appear once (from the first panel that has them), not once per stacked gauge
+    if(t.showlegend!==false && t.name){ if(shown.has(t.name)) t.showlegend=false; else shown.add(t.name); }
+    T.push(t); };
+  // hover text: with one year the unified tooltip already shows the date; with several, each tooltip stands alone
+  const tip=(label,withDate)=>unified?`${label}: %{y:,.0f} cfs<extra></extra>`
+    :`<b>${label}</b><br>${withDate?"%{x|%b %d} · ":""}%{y:,.0f} cfs<extra></extra>`;
+  if(state.band==="natural"||state.band==="both"){
+    const clim=d.climatology, cc=k=>curve(clim[k],clim[k][11],clim[k][0]);
+    const lo=cc("p10"), hi=cc("p90"), md=cc("p50");
+    band(lo.x,lo.y,hi.y,NAT_BAND,"Modeled natural P10–P90 (1950–2015)","clim").forEach(add);
+    add({x:md.x,y:md.y,mode:"lines",line:{color:`rgba(${NAT_BAND.edge},.85)`,width:1.3,dash:"dot"},name:"Modeled natural median",legendgroup:"clim",hovertemplate:tip("Modeled natural median",true)});
+  }
+  if((state.band==="measured"||state.band==="both") && d.measured_clim){
+    const mc=d.measured_clim, x=DAYS.map(dateOf), yr=`${mc.years[0]}–${mc.years[1]}`;
+    band(x,mc.p10,mc.p90,MEAS_BAND,`Measured P10–P90 (${yr})`,"mclim").forEach(add);
+    add({x,y:mc.p50,mode:"lines",line:{color:`rgba(${MEAS_BAND.edge},.9)`,width:1.3,dash:"dot"},name:"Measured median",legendgroup:"mclim",hovertemplate:tip("Measured median",true)});
+  }
+  [...state.years].sort((a,b)=>a-b).forEach(y=>{
+    const c=colorFor(y), nat=d.natural[y], showMeas=o("oMeas") && hasDaily(s,y);
+    if(o("oNat") && nat){
+      const st=natCurve(s,y);
+      add({x:st.x,y:st.y,mode:"lines",line:{color:c,width:1.8,dash:"dash"},name:`${y} modeled natural (monthly)`,legendgroup:"y"+y,
+        hovertemplate:tip(unified?"Modeled natural (monthly)":`${y} modeled natural (monthly mean)`,false)});
+    }
+    if(showMeas){
+      const dd=dailyTrace(s,y);
+      add({x:dd.x,y:dd.q,mode:"lines",line:{color:c,width:2.2},name:`${y} measured (daily)`,legendgroup:"y"+y,
+        hovertemplate:tip(unified?"Measured":`${y} measured`,true)});
+    }
+  });
+  return T;
+}
+
+// ---------- difference view: measured monthly mean minus modeled natural, by month
+// Measured monthly mean = mean of the daily values in the month, kept only with at least 20 days (as in the analysis).
+const MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DIFF_BAND={fill:"100,116,139", edge:"71,85,105"};          // neutral slate, so the selected years stand out
+function measuredMonthly(s,y){
+  const a=DATA(s).daily[y]; if(!a) return null;
+  return MONTH_START.map((st,m)=>{ let sum=0,n=0;
+    for(let i=st;i<st+MONTH_LEN[m];i++){ const v=a[i]; if(v!=null){ sum+=v; n++; } }
+    return n>=20?sum/n:null; });
+}
+function diffOf(s,y){                         // 12 values (or null): measured - natural, in cfs or % of natural
+  const nat=DATA(s).natural[y], mm=measuredMonthly(s,y); if(!nat||!mm) return null;
+  return mm.map((m,i)=>m==null?null:state.unit==="pct"?100*(m-nat[i])/nat[i]:m-nat[i]);
+}
+function quantile(sorted,p){ const h=(sorted.length-1)*p, lo=Math.floor(h); return sorted[lo]+(sorted[Math.ceil(h)]-sorted[lo])*(h-lo); }
+function diffClimate(s){                       // per month: years used and the 10/25/50/75/90th percentiles
+  const by=MONTHS.map(()=>[]), yrs=new Set();
+  Object.keys(DATA(s).natural).map(Number).forEach(y=>{ const d=diffOf(s,y); if(!d) return;
+    d.forEach((v,i)=>{ if(v!=null){ by[i].push(v); yrs.add(y); } }); });
+  const q=p=>by.map(v=>v.length>=8?quantile([...v].sort((a,b)=>a-b),p):null);
+  const ys=[...yrs].sort((a,b)=>a-b);
+  return {n:by.map(v=>v.length), years:ys, p10:q(.1), p25:q(.25), p50:q(.5), p75:q(.75), p90:q(.9)};
+}
+function drawDiff(sites,sorted){
+  const n=sites.length, pct=state.unit==="pct", unit=pct?"%":" cfs";
+  const fmt=v=>v==null?"–":(v>0?"+":v<0?"−":"")+Math.abs(Math.round(v)).toLocaleString()+unit;
+  const ink=cssVar("--ink"), muted=cssVar("--muted"), grid=cssVar("--grid"), panel=cssVar("--panel"), line=cssVar("--line-strong");
+  const M={t:40,r:18,b:96,l:66};
+  const H=SIZE.panel? M.t+M.b+n*SIZE.panel-(n>1?20:0) : (n===1?Math.max(460,Math.min(680,innerHeight-150)):M.t+M.b+n*300-20);
+  const plotH=H-M.t-M.b; LAST={H,M,n};
+  const seg=1/n, labelGap=(n>1?34:0)/plotH, titleRoom=30/plotH;
+  const layout={height:H, margin:M, hovermode:"closest", showlegend:true,
+    hoverlabel:{bgcolor:panel,bordercolor:line,font:{color:ink,size:12}},
+    legend:{orientation:"h",x:0,xanchor:"left",y:-40/plotH,yanchor:"top",font:{size:11.5,color:ink},itemsizing:"constant"},
+    paper_bgcolor:"rgba(0,0,0,0)", plot_bgcolor:"rgba(0,0,0,0)",
+    font:{family:"system-ui,-apple-system,'Segoe UI',sans-serif",color:ink,size:12}, annotations:[],
+    uirevision:["diff",sites.join("+"),state.unit].join("|")};
+  const T=[], shown=new Set(); let range=null, afterNat=[];
+  sites.forEach((s,i)=>{
+    const k=i?i+1:"", xa=i?"x"+(i+1):"x", ya=i?"y"+(i+1):"y";
+    const add=t=>{ t.xaxis=xa; t.yaxis=ya; if(t.showlegend!==false&&t.name){ if(shown.has(t.name)) t.showlegend=false; else shown.add(t.name); } T.push(t); };
+    const c=diffClimate(s);
+    if(c.years.length) range=[Math.min(range?range[0]:9999,c.years[0]),Math.max(range?range[1]:0,c.years.at(-1))];
+    const edge={width:.8,color:`rgba(${DIFF_BAND.edge},.35)`};
+    const pair=(lo,hi,alpha,name,group)=>{
+      add({x:MONTHS,y:lo,mode:"lines",line:edge,hoverinfo:"skip",showlegend:false,legendgroup:group,connectgaps:false});
+      add({x:MONTHS,y:hi,mode:"lines",line:edge,fill:"tonexty",fillcolor:`rgba(${DIFF_BAND.fill},${alpha})`,name,legendgroup:group,hoverinfo:"skip"}); };
+    pair(c.p10,c.p90,.16,"10th–90th percentile of years","p1090");
+    pair(c.p25,c.p75,.26,"25th–75th percentile of years","p2575");
+    add({x:MONTHS,y:c.p50,mode:"lines+markers",line:{color:`rgba(${DIFF_BAND.edge},.95)`,width:1.6},marker:{size:5},
+      name:"Median of years",legendgroup:"p50",
+      customdata:MONTHS.map((_,m)=>[fmt(c.p25[m]),fmt(c.p75[m]),fmt(c.p10[m]),fmt(c.p90[m]),c.n[m],fmt(c.p50[m])]),
+      hovertemplate:"<b>%{x} · all years</b><br>Median %{customdata[5]}<br>Middle half %{customdata[0]} to %{customdata[1]}"+
+        "<br>10th–90th %{customdata[2]} to %{customdata[3]}<br><span style='color:"+muted+"'>%{customdata[4]} years</span><extra></extra>"});
+    sorted.forEach(y=>{
+      const d=diffOf(s,y);
+      if(!d){ if(y>NAT_END) afterNat.push(y); return; }
+      const nat=DATA(s).natural[y], mm=measuredMonthly(s,y), col=colorFor(y);
+      add({x:MONTHS,y:d,mode:"lines+markers",line:{color:col,width:2.2},marker:{size:6,color:col},name:String(y),legendgroup:"y"+y,
+        customdata:MONTHS.map((_,m)=>[mm[m]==null?"–":Math.round(mm[m]).toLocaleString(),Math.round(nat[m]).toLocaleString(),fmt(d[m])]),
+        hovertemplate:`<b>%{x} ${y}</b><br>Measured %{customdata[0]} cfs<br>Natural %{customdata[1]} cfs<br>Difference %{customdata[2]}<extra></extra>`});
+    });
+    const hi=1-i*seg-(i?titleRoom:0), lo=Math.max(0,1-(i+1)*seg+(n>1?labelGap:0));
+    layout["xaxis"+k]={type:"category",showline:true,linecolor:line,gridcolor:grid,tickfont:{color:muted},anchor:ya,ticks:""};
+    layout["yaxis"+k]={title:{text:pct?"Measured − natural (% of natural)":"Measured − natural (cfs)",font:{size:12,color:muted},standoff:8},
+      domain:[lo,hi],gridcolor:grid,zeroline:true,zerolinecolor:ink,zerolinewidth:1.2,ticks:"",tickfont:{color:muted},
+      tickformat:pct?",.0f":",d",ticksuffix:pct?"%":"",automargin:true};
+    const g=G[s], tags=[g.short_record?"short record":"", g.regulation_note||""].filter(Boolean).join(" · ");
+    layout.annotations.push({text:`<b>${g.short_name}</b>  <span style="color:${muted}">USGS ${s}${tags?" · "+tags:""}</span>`,
+      xref:"paper",yref:"paper",x:0,xanchor:"left",y:hi,yshift:8,yanchor:"bottom",showarrow:false,font:{size:13.5,color:ink}});
+    layout.annotations.push({text:"above 0: more water than natural · below 0: less",xref:"paper",yref:"paper",x:1,xanchor:"right",
+      y:hi,yshift:8,yanchor:"bottom",showarrow:false,font:{size:11,color:muted}});
+  });
+  Plotly.react("chart",T,layout,{responsive:true,displaylogo:false,modeBarButtonsToRemove:["select2d","lasso2d","autoScale2d"]});
+  afterNat=[...new Set(afterNat)];
+  $("diffNote").textContent=(pct?"Measured monthly mean minus modeled natural, as a % of natural. ":"Measured monthly mean minus modeled natural. ")+
+    (range?`Gray bands: spread across ${range[0]}–${range[1]}, the years with both. `:"No years with both measured and natural flow. ")+
+    (afterNat.length?`${afterNat.join(", ")}: no natural estimate (ends ${NAT_END}).`:"");
+  $("status").textContent="";
+}
+
+// ---------- render
+function writeHash(){
+  const extra=(state.view==="diff"?"&view=diff":"")+(state.view==="diff"&&state.unit==="pct"?"&unit=pct":"");
+  try{ history.replaceState(null,"",`#sites=${state.sites.join(",")}&years=${[...state.years].sort((a,b)=>a-b).join(",")}${extra}`); }catch(e){}
+  document.querySelectorAll("a[data-map]").forEach(l=>l.href=`index.html#sites=${state.sites.join(",")}`);
+}
+function render(){
+  if(state.sites.some(s=>!DATA(s))) return;    // a gauge is still loading; go() draws once all are in
+  $("liveNote").textContent=liveNote();
+  const sites=state.sites, n=sites.length, primary=sites[0];
+  // control states
+  document.querySelectorAll("#bandSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===state.band));
+  document.querySelectorAll("#ySeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===state.yrange));
+  gList.querySelectorAll(".gRow").forEach(r=>{ const on=sites.includes(r.dataset.site);
+    r.classList.toggle("sel",on); r.querySelector("input").checked=on; });
+  $("gCount").textContent=n>1?`${n} stacked`:"";
+  { const st=STATS[primary], f=v=>Math.round(v).toLocaleString();
+    $("yNote").textContent={
+      full:`Fixed at 0–${f(st.max*1.04)} cfs for ${G[primary].short_name} (its highest measured or modeled flow), so every year fits.`+(n>1?" Each stacked gauge gets its own range.":""),
+      zoom:`Fixed at 0–${f(st.q99*1.15)} cfs for ${G[primary].short_name}; rare high peaks are cut off. You can also drag on the chart to zoom; double-click to reset.`,
+      auto:"Rescales to the years shown."}[state.yrange]; }
+  { const mc=DATA(primary).measured_clim;
+    $("bandNote").textContent={
+      natural:"Spread of monthly modeled natural flow across 1950–2015 (66 years).",
+      measured:mc?`Spread of measured daily flow by calendar day, ${mc.years[0]}–${mc.years[1]} (±7-day window, ${mc.n_years} years).`:"Not enough years of daily data at this gauge for a measured band.",
+      both:mc?`Blue: modeled natural (monthly, 1950–2015). Amber: measured (daily, ${mc.years[0]}–${mc.years[1]}).`:"Blue: modeled natural. No measured band: too few years of data.",
+      none:""}[state.band]; }
+  const sorted=[...state.years].sort((a,b)=>a-b);
+  document.querySelectorAll("#years button").forEach(b=>{
+    const y=+b.dataset.y, on=state.years.has(y);
+    b.classList.toggle("on",on); b.classList.toggle("nodata",!anyDaily(y));
+    b.style.background=on?colorFor(y):""; });
+  $("yrCount").textContent=sorted.length?`${sorted.length} selected`:"none selected";
+  // flows view or the measured-minus-natural difference view
+  const diff=state.view==="diff";
+  ["bandGroup","showGroup","yGroup"].forEach(id=>$(id).hidden=diff); $("unitSeg").hidden=!diff;
+  document.querySelectorAll("#viewSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===state.view));
+  document.querySelectorAll("#unitSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===state.unit));
+  if(diff){ drawDiff(sites,sorted); writeHash(); return; }
+  $("diffNote").textContent="";
+
+  const unified=state.years.size===1;
+  const ink=cssVar("--ink"), muted=cssVar("--muted"), grid=cssVar("--grid"), panel=cssVar("--panel"), line=cssVar("--line-strong");
+  // The legend lists two entries per year, so reserve room for as many rows as it needs.
+  const chk=id=>$(id).checked;
+  let entries={natural:2,measured:2,both:4,none:0}[state.band];
+  sorted.forEach(y=>{ if(chk("oMeas")&&sites.some(s=>hasDaily(s,y))) entries++; if(chk("oNat")&&sites.some(s=>DATA(s).natural[y])) entries++; });
+  const cols=Math.max(1,Math.floor((($("chart").clientWidth||900)-70)/245));
+  const extra=Math.max(0,Math.ceil(entries/cols)-2)*19;           // two rows already fit in the base layout
+  const M={t:52,r:18,b:92+extra,l:58};
+  // height: automatic, or the per-gauge height you set by dragging the grip under the chart
+  const H=SIZE.panel? M.t+M.b+n*SIZE.panel-(n>1?20:0)
+         :(n===1?Math.max(540,Math.min(780,innerHeight-110)):M.t+M.b+n*330-20)+(n===1?extra:0);
+  const plotH=H-M.t-M.b;
+  LAST={H,M,n};                                    // remembered for the height grip
+  const seg=1/n, labelGap=(n>1?34:0)/plotH, titleRoom=30/plotH;
+  const layout={
+    height:H, margin:M, hovermode:unified?"x unified":"closest",
+    hoverlabel:{bgcolor:panel,bordercolor:line,font:{color:ink,size:12}},
+    legend:{orientation:"h",x:0,xanchor:"left",y:-44/plotH,yanchor:"top",font:{size:11.5,color:ink},tracegroupgap:4,itemsizing:"constant"},
+    paper_bgcolor:"rgba(0,0,0,0)", plot_bgcolor:"rgba(0,0,0,0)",
+    font:{family:"system-ui,-apple-system,'Segoe UI',sans-serif",color:ink,size:12},
+    annotations:[]
+  };
+  const type=$("oLog").checked?"log":"linear";
+  // keep your own drag-zoom while changing years; reset it when the axis settings themselves change
+  layout.uirevision=[state.yrange,sites.join("+"),type,state.band].join("|");
+  let T=[]; const shown=new Set();
+  sites.forEach((s,i)=>{
+    T=T.concat(traces(s,i+1,unified,shown));
+    const k=i?i+1:"", st=STATS[s], top=(state.yrange==="zoom"?st.q99*1.15:st.max*1.04);
+    const range=state.yrange==="auto"?undefined:(type==="log"?[Math.log10(st.min*0.9),Math.log10(top)]:[0,top]);
+    const hi=1-i*seg-(i?titleRoom:0), lo=Math.max(0,1-(i+1)*seg+(n>1?labelGap:0));
+    layout["xaxis"+k]={tickformat:"%b",dtick:"M1",ticklabelmode:"period",hoverformat:"%b %d",ticks:"",showline:true,linecolor:line,
+      gridcolor:grid,zeroline:false,tickfont:{color:muted},anchor:"y"+(i?i+1:"")};
+    layout["yaxis"+k]={title:{text:"Discharge (cfs)",font:{size:12,color:muted},standoff:8},type,gridcolor:grid,zeroline:false,
+      tickformat:type==="log"?"~s":",d",ticks:"",tickfont:{color:muted},automargin:true,domain:[lo,hi],
+      rangemode:type==="log"?"normal":"tozero",autorange:range===undefined, ...(range?{range}:{})};
+    const g=G[s], tags=[g.short_record?"short record":"", g.regulation_note||""].filter(Boolean).join(" · ");
+    layout.annotations.push({text:`<b>${g.short_name}</b>  <span style="color:${muted}">USGS ${s}${tags?" · "+tags:""}</span>`,
+      xref:"paper",yref:"paper",x:0,xanchor:"left",y:hi,yshift:8,yanchor:"bottom",showarrow:false,font:{size:13.5,color:ink}});
+  });
+  if(state.years.size && chk("oMeas") && chk("oNat"))
+    layout.annotations.push({text:"solid = measured daily · dashed = modeled natural monthly",xref:"paper",yref:"paper",x:1,xanchor:"right",
+      y:1,yshift:34,yanchor:"bottom",showarrow:false,font:{size:11,color:muted}});
+  Plotly.react("chart",T,layout,{responsive:true,displaylogo:false,modeBarButtonsToRemove:["select2d","lasso2d","autoScale2d"]});
+  const noNat=sorted.filter(y=>y>NAT_END);
+  $("status").textContent=(noNat.length?`${noNat.join(", ")}: no natural estimate (dataset ends ${NAT_END}).`:"");
+  writeHash();
+}
+
+// ---------- start-up: read gauges / years from the page address (the map links here)
+(function init(){
+  try{
+    const p=new URLSearchParams(location.hash.replace(/^#/,""));
+    const s=(p.get("sites")||"").split(",").filter(x=>G[x]).slice(0,MAX_PANELS);
+    if(s.length) state.sites=s;
+    const y=(p.get("years")||"").split(",").map(Number).filter(v=>v>=1950&&v<=THIS_YEAR);
+    if(y.length){ state.years=new Set(y); state.autoYear=false; }
+    if(p.get("view")==="diff") state.view="diff";
+    if(p.get("unit")==="pct") state.unit="pct";
+  }catch(e){}
+  go();
+})();
+</script>
+</body>
+</html>
