@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missouri Headwaters Flow Analysis</title>
+<style>
+  :root {
+    --color-fg:#1b2430; --color-fg-muted:#5b6676; --color-bg:#f6f7f9; --color-panel:#ffffff; --color-border-line:#dfe4ea;
+    --color-bad:#c0392b; --color-ok:#15803d; --color-warn:#b45309; --c1:#2563eb; --c2:#d9480f;
+    --font-anthropic-serif: Georgia, "Times New Roman", serif;
+    --cds-font-size-caption:12.5px; --cds-font-size-body:15px; --cds-font-size-heading:19px; --cds-font-size-title:27px;
+    --cds-font-weight-medium:600; --cds-gap-xs:4px; --cds-gap-sm:8px; --cds-gap-md:16px; --cds-gap-lg:24px; --cds-gap-xl:40px;
+    --cds-radius:8px; --cds-text-secondary:#5b6676; --cds-chart-grid:rgba(100,116,139,.18); --cds-chart-axis:#9aa4b2;
+    --cds-chart-reference:#7b8594; --cds-chart-muted:#9aa4b2; --cds-surface-popover:#ffffff; --cds-border:#d5dbe3;
+    --cds-shadow-popover:0 4px 14px rgba(16,24,40,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-fg:#e7ebf1; --color-fg-muted:#9aa4b2; --color-bg:#11151b; --color-panel:#1a2029; --color-border-line:#2b3441;
+      --color-bad:#ff7b6b; --color-ok:#4ade80; --color-warn:#fbbf24; --c1:#6aa1ff; --c2:#ff8a50; --cds-text-secondary:#9aa4b2; --cds-chart-grid:rgba(148,163,184,.16);
+      --cds-chart-axis:#5d6878; --cds-chart-reference:#8a94a3; --cds-chart-muted:#6b7686; --cds-surface-popover:#202734;
+      --cds-border:#364152; --cds-shadow-popover:0 4px 14px rgba(0,0,0,.4); color-scheme:dark;
+    }
+  }
+  body { margin:0; background:var(--color-bg); color:var(--color-fg); font:var(--cds-font-size-body)/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .mh-page { max-width:1000px; margin:0 auto; padding:32px max(18px, 4vw) 56px; }
+  .mh-title { font-family:var(--font-anthropic-serif); font-weight:400; font-size:15px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-fg-muted); margin:0 0 14px; }
+  .mh-foot { margin-top:40px; color:var(--color-fg-muted); font-size:12.5px; }
+  .mh-rebuild { border:1px solid var(--color-border-line); border-left:4px solid var(--c1); background:var(--color-panel);
+    border-radius:var(--cds-radius); padding:14px 18px; margin:0 0 28px; font-size:14px; line-height:1.5; }
+  .mh-rebuild b { font-weight:600; }
+  .mh-rebuild pre { margin:8px 0; padding:10px 12px; background:var(--color-bg); border-radius:6px; overflow-x:auto;
+    font:13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  .mh-rebuild p { margin:6px 0 0; color:var(--color-fg-muted); }
+</style>
+<script src="d3.v7.min.js"></script>
+<script src="data.js"></script>
+<script>
+  // Stand-in for the report system: serves the data files, runs calculations and drawings.
+  window.dash = (() => {
+    const calcs = {}, draws = {};
+    const get = (id) => {
+      const rows = window.REPORT_DATA[id];
+      if (rows) { rows.columns = Object.keys(rows[0] || {}); return {status: 'ok', data: rows}; }
+      const c = calcs[id];
+      if (c) return {status: 'ok', data: c.fn(...c.inputs.map((i) => get(i).data))};
+      return {status: 'missing', data: []};
+    };
+    const run = () => document.querySelectorAll('[data-draw]').forEach((el) => { const f = draws[el.dataset.draw]; if (f) f(el); });
+    let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(run, 150); });
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', run);
+    return {colors: ['var(--c1)', 'var(--c2)', 'var(--c1)', 'var(--c2)'], data: get, run,
+            calc: (id, o) => { calcs[id] = o; }, draw: (name, fn) => { draws[name] = fn; }, onData: (fn) => fn()};
+  })();
+</script>
+</head>
+<body>
+<div class="mh-page">
+<p class="mh-title">Missouri Headwaters Flow Analysis</p>
+<div class="mh-rebuild">
+  <b>Updating this report.</b> If you rerun the analysis, rebuild this local copy. From the project folder (the one that contains this <code>report</code> folder), run:
+  <pre>.venv/bin/python scripts/06_analysis.py
+.venv/bin/python scripts/07_export_report.py</pre>
+  <p>The first command recalculates the numbers; the second rebuilds this page. The online version at claude.ai does not update from this copy.</p>
+</div>
+
+<style>
+  .mh { max-width: 1000px; }
+  .mh p, .mh li { line-height: 1.55; max-width: 70ch; }
+  .mh-lead { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); line-height: 1.3; max-width: 44ch; margin: 0 0 var(--cds-gap-md); text-wrap: balance; }
+  .mh-intro { color: var(--color-fg-muted); }
+  .mh h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: var(--cds-gap-xl) 0 var(--cds-gap-sm); text-wrap: balance; }
+  .mh b[data-draw] { font-weight: var(--cds-font-weight-medium); font-variant-numeric: tabular-nums; }
+  .mh-cap { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin-top: var(--cds-gap-xs); }
+  .mh-chart { position: relative; min-height: 300px; margin: var(--cds-gap-md) 0 0; }
+  .mh-chart.mh-short { min-height: 190px; }
+  .mh-chart.mh-tall { min-height: 900px; }
+  .mh-chart svg { display: block; overflow: visible; }
+  .mh-chart .tick text, .mh-chart .mh-lab { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+  .mh-chart .tick line { stroke: var(--cds-chart-grid); }
+  .mh-chart .domain { stroke: var(--cds-chart-axis); }
+  .mh-chart .mh-ref { stroke: var(--cds-chart-reference); stroke-dasharray: 4 3; }
+  .mh-chart .mh-strong { fill: var(--color-fg); font-size: var(--cds-font-size-caption); }
+  .mh-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 9px; font-size: var(--cds-font-size-caption); line-height: 1.4; white-space: nowrap; z-index: 3; }
+  .mh-tip b { font-weight: var(--cds-font-weight-medium); }
+  .mh-tip span { color: var(--cds-text-secondary); }
+  .mh-fail { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+  .mh-wrap { overflow-x: auto; margin-top: var(--cds-gap-md); }
+  .mh table { border-collapse: collapse; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; width: 100%; }
+  .mh th, .mh td { padding: 5px 8px; border-bottom: 1px solid var(--color-border-line); text-align: right; white-space: nowrap; }
+  .mh th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); vertical-align: bottom; }
+  .mh .l { text-align: left; }
+  .mh td.mh-basin { color: var(--color-fg); font-weight: var(--cds-font-weight-medium); text-align: left; padding-top: 12px; }
+  .mh ul { padding-left: 1.2em; }
+  .mh li + li { margin-top: var(--cds-gap-xs); }
+</style>
+<div class="mh">
+  <section id="summary">
+    <p class="mh-lead">In an average summer, the Gallatin River at Logan carried <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_summer_pct" data-fmt="pct">—</b> of its modeled natural flow, about <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_summer_depletion_af" data-fmt="int">—</b> acre-feet less than the model says the river would carry without people.</p>
+    <p class="mh-intro">Measured flow is USGS daily discharge at 48 stream gauges above Three Forks, Montana. Natural flow is the USGS estimate of what each river would carry with no dams, diversions or pumping: one modeled value per month, 1950 to 2015 (Miller and others, 2018). Throughout, "share of natural" means measured volume divided by modeled natural volume over the same months, and "summer" means July through September.</p>
+  </section>
+
+  <section id="gallatin-months">
+    <h2>Gateway matches the model; Logan falls short from April to September</h2>
+    <p>At Gateway, above most of the irrigated valley, measured flow stays within a few percent of the model in every month (July is the lowest, at <b data-draw="stat" data-source="gallatin_by_month" data-field="ratio_pct" data-where="gauge=Gateway&amp;month=7" data-fmt="pct">—</b>). That close match is expected and is not an independent test: Gateway is nearly unaffected by water use, so the model was very likely built partly from this gauge (monthly Nash–Sutcliffe efficiency <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=gateway_nse" data-fmt="dec2">—</b>, where 1 is a perfect match).</p>
+    <p>At Logan the share drops to <b data-draw="stat" data-source="gallatin_by_month" data-field="ratio_pct" data-where="gauge=Logan&amp;month=5" data-fmt="pct">—</b> in May and <b data-draw="stat" data-source="gallatin_by_month" data-field="ratio_pct" data-where="gauge=Logan&amp;month=8" data-fmt="pct">—</b> in August. From October through February it rises above 100%, reaching <b data-draw="stat" data-source="gallatin_by_month" data-field="ratio_pct" data-where="gauge=Logan&amp;month=12" data-fmt="pct">—</b> in December. That winter surplus is the usual signature of irrigation water returning to the river through the ground, months after it was diverted.</p>
+    <div class="mh-chart" id="chart-months" data-draw="chart-months" data-source="gallatin_by_month"></div>
+    <p class="mh-cap">Measured flow as a share of modeled natural flow, average of each calendar month, 1950–2015. Shaded: the middle half of years at Logan. Dashed line: measured equals natural.</p>
+  </section>
+
+  <section id="valley">
+    <h2>Between Gateway and Logan, the river loses water in summer instead of gaining it</h2>
+    <p>The model says the stretch of river between the two gauges, which takes in the East Gallatin, Hyalite Creek and the irrigated Gallatin Valley, should add about <b data-draw="stat" data-source="valley_reach" data-field="gain_natural_cfs" data-where="month=5" data-fmt="int">—</b> cubic feet per second in May and <b data-draw="stat" data-source="valley_reach" data-field="gain_natural_cfs" data-where="month=7" data-fmt="int">—</b> in July. Measured, it added <b data-draw="stat" data-source="valley_reach" data-field="gain_measured_cfs" data-where="month=5" data-fmt="int">—</b> in May, and in July the change was <b data-draw="stat" data-source="valley_reach" data-field="gain_measured_cfs" data-where="month=7" data-fmt="signed">—</b>: Logan carried less water than Gateway. In December the measured gain was <b data-draw="stat" data-source="valley_reach" data-field="difference_cfs" data-where="month=12" data-fmt="int">—</b> cfs larger than the model's.</p>
+    <div class="mh-chart" id="chart-reach" data-draw="chart-reach" data-source="valley_reach"></div>
+    <p class="mh-cap">Average flow at Logan minus flow at Gateway, by month, 1950–2015 (years with data at both gauges). Bars below zero mean the river lost water along the valley.</p>
+  </section>
+
+  <section id="valley-budget">
+    <h2>Satellite irrigation estimates explain about half of the valley's shortfall</h2>
+    <p>Splitting Logan at Gateway over the <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=years" data-fmt="int">—</b> years both data sets cover (1987–2015): above Gateway, measured flow is within about <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=gateway_gap_pct" data-fmt="pct">—</b> of the model, so the valley below Gateway accounts for <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=valley_share_of_gap_pct" data-fmt="pct">—</b> of Logan's shortfall. The model says the valley should add <b data-draw="stat" data-source="logan_split" data-field="natural_af" data-where="part=Valley, Gateway to Logan" data-fmt="int">—</b> acre-feet a year; measured, it added <b data-draw="stat" data-source="logan_split" data-field="measured_af" data-where="part=Valley, Gateway to Logan" data-fmt="int">—</b>.</p>
+    <div class="mh-wrap">
+      <table data-source="logan_split" data-row-key="part">
+        <thead>
+          <tr>
+            <th class="l" data-field="part">Part of the basin</th>
+            <th data-field="area_sqmi">Area (sq mi)</th>
+            <th data-field="natural_af">Modeled natural (acre-ft/yr)</th>
+            <th data-field="measured_af">Measured (acre-ft/yr)</th>
+            <th data-field="gap_af">Shortfall (acre-ft/yr)</th>
+          </tr>
+        </thead>
+        <tbody data-draw="split-rows"></tbody>
+      </table>
+    </div>
+    <p>Ketchum and others (2023) estimated from satellite data how much irrigation water crops in the Logan basin consume: <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=iwu_af" data-fmt="int">—</b> acre-feet a year on about <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=irrigated_km2" data-fmt="int">—</b> square kilometers of irrigated land, nearly all of it below Gateway. Adding that back raises the valley from <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=valley_measured_pct" data-fmt="pct">—</b> to <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=valley_with_iwu_pct" data-fmt="pct">—</b> of its modeled natural contribution. About <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=unexplained_af" data-fmt="int">—</b> acre-feet a year remain unexplained, ranging from <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=unexplained_min_af" data-fmt="int">—</b> to <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=unexplained_max_af" data-fmt="int">—</b> depending on the year. The paper reports small negative crop use in some months, mostly April; treating those as zero instead raises crop use to <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=iwu_af_negatives_zeroed" data-fmt="int">—</b> acre-feet a year and lowers the unexplained part to <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=unexplained_af_negatives_zeroed" data-fmt="int">—</b>.</p>
+    <div class="mh-chart" id="chart-logan-budget" data-draw="chart-logan-budget" data-source="logan_budget_month logan_budget_lines"></div>
+    <p class="mh-cap">Logan water budget, average of each month, 1987–2015. Shaded: water missing compared with the model. The green line adds the crops' irrigation water use back to measured flow. Where it rises above modeled natural flow (July–September), crops are using more water than the river is missing, so water stored in spring is supplying them.</p>
+    <div class="mh-chart" id="chart-budget" data-draw="chart-budget" data-source="valley_budget_month"></div>
+    <p class="mh-cap">Valley between Gateway and Logan, average of 1987–2015. Shortfall: modeled natural minus measured. Crop consumption: Ketchum and others (2023), April–October; April's small negative value comes from how the method subtracts rain-fed water use.</p>
+    <p>The timing shows where the rest goes. In May and June the valley falls short by <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=mayjun_gap_af" data-fmt="int">—</b> acre-feet while crops consume only <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=mayjun_iwu_af" data-fmt="int">—</b>. From July through September crops consume <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=summer_iwu_minus_gap_af" data-fmt="int">—</b> acre-feet more than the river is short, and from October through March the valley carries <b data-draw="stat" data-source="logan_split_stats" data-field="value" data-where="stat=fallwinter_surplus_af" data-fmt="int">—</b> acre-feet more than natural. Water diverted in spring is held in soils and groundwater and comes back later to crops and the river, but less comes back within the year than went in.</p>
+    <p>The unexplained remainder could be water that returns more slowly than a year or passes the Logan gauge underground; water use the satellite method doesn't count as irrigation, such as wetlands and willows fed by canal leakage, canal evaporation, town use and Hyalite Reservoir; or the model overestimating snowmelt from the valley, where it has no gauges to learn from. These data can't separate those.</p>
+  </section>
+
+  <section id="dry-years">
+    <h2>Dry summers lose a larger share of their water</h2>
+    <p>Splitting the <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_summers" data-fmt="int">—</b> summers into thirds by the model's natural flow for the year: in the driest third, Logan carried a median <b data-draw="stat" data-source="logan_terciles" data-field="median_share_pct" data-where="year_type=Dry third" data-fmt="pct">—</b> of its natural summer flow, and in the wettest third <b data-draw="stat" data-source="logan_terciles" data-field="median_share_pct" data-where="year_type=Wet third" data-fmt="pct">—</b>. The volume missing changes less, from <b data-draw="stat" data-source="logan_terciles" data-field="median_shortfall_af" data-where="year_type=Dry third" data-fmt="int">—</b> acre-feet in dry years to <b data-draw="stat" data-source="logan_terciles" data-field="median_shortfall_af" data-where="year_type=Wet third" data-fmt="int">—</b> in wet ones. That fits a fairly steady demand for water taking a bigger bite when there is less of it.</p>
+    <p>There is no clear trend over the 66 years. The summer share changed by <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_trend_pts_per_decade" data-fmt="dec1">—</b> percentage points per decade, which is well within year-to-year noise (Mann–Kendall p = <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_trend_p" data-fmt="dec2">—</b>).</p>
+    <div class="mh-chart" id="chart-years" data-draw="chart-years" data-source="logan_years"></div>
+    <p class="mh-cap">Each dot is one summer (July–September) at Logan. Color shows whether the year's modeled natural flow was in the driest, middle or wettest third of 1950–2015.</p>
+    <p>The model's own uncertainty matters here. In only <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_pct_below_band" data-fmt="pct">—</b> of Logan's summer months did measured flow fall below the model's low estimate (the 10th percentile of its 1,000 runs). So a single month's shortfall is often within what the model can't pin down. The pattern across months and decades is what stands out: measured flow was below the model's average estimate in <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_summer_months_below_mean" data-fmt="int">—</b> of <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_summer_months" data-fmt="int">—</b> summer months, and in August in <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_aug_years_below_mean" data-fmt="int">—</b> of <b data-draw="stat" data-source="headline" data-field="value" data-where="stat=logan_aug_years" data-fmt="int">—</b> years. If the shortfall were only model error, measured flow would land above the average about as often as below it.</p>
+  </section>
+
+  <section id="three-forks">
+    <h2>Where the three rivers meet, the Jefferson is missing the most water</h2>
+    <p>For the summers when all three outlet gauges were running (1979–2015), the Jefferson near Three Forks carried <b data-draw="stat" data-source="three_forks" data-field="measured_pct" data-where="site=06036650" data-fmt="pct">—</b> of its modeled natural flow, the Gallatin at Logan <b data-draw="stat" data-source="three_forks" data-field="measured_pct" data-where="site=06052500" data-fmt="pct">—</b>, and the Madison below Ennis Lake <b data-draw="stat" data-source="three_forks" data-field="measured_pct" data-where="site=06041000" data-fmt="pct">—</b>. Of the three rivers' combined summer shortfall of <b data-draw="stat" data-source="tf_total" data-fmt="int">—</b> acre-feet, the Jefferson accounts for <b data-draw="stat" data-source="tf_share" data-field="share_of_shortfall_pct" data-where="river=Jefferson near Three Forks" data-fmt="pct">—</b>.</p>
+    <p>The Madison's summer number understates how much it is changed. Hebgen and Ennis Lakes hold spring runoff and release it later, so below Ennis Lake the river carries <b data-draw="stat" data-source="gauge_summary" data-field="spring_pct" data-where="site=06041000" data-fmt="pct">—</b> of natural flow in April to June and <b data-draw="stat" data-source="gauge_summary" data-field="fallwinter_pct" data-where="site=06041000" data-fmt="pct">—</b> from October to March.</p>
+    <div class="mh-chart mh-short" id="chart-tf" data-draw="chart-tf" data-source="three_forks"></div>
+    <p class="mh-cap">Average July–September volume, 1979–2015 (31 summers). Light bar: modeled natural. Dark bar: measured.</p>
+  </section>
+
+  <section id="irrigation-gauges">
+    <h2>Away from the Gallatin, crop water use explains a quarter or less of the shortfall</h2>
+    <p>The author of the satellite irrigation study also sent long-term averages for every gauge in the study, and six of our 48 gauges are among them. They give the irrigated land upstream of each gauge and how much irrigation water its crops use up in a year. At Logan they give <b data-draw="stat" data-source="irrigation_gauges" data-field="crop_consumption_af" data-where="site=06052500" data-fmt="int">—</b> acre-feet a year, matching the year-by-year series above to within 1%.</p>
+    <div class="mh-wrap">
+      <table data-source="irrigation_gauges" data-row-key="site">
+        <thead>
+          <tr>
+            <th class="l" data-field="name">Gauge</th>
+            <th data-field="irrigated_acres">Irrigated land upstream (acres)</th>
+            <th data-field="irrigated_pct">Share of basin irrigated</th>
+            <th data-field="crop_consumption_af">Crop consumption (acre-ft/yr)</th>
+            <th data-field="annual_shortfall_af">Shortfall (acre-ft/yr)</th>
+            <th data-field="pct_of_annual_shortfall">Crop consumption as share of shortfall</th>
+          </tr>
+        </thead>
+        <tbody data-draw="irrigation-rows"></tbody>
+      </table>
+    </div>
+    <p class="mh-cap">Irrigated land and crop consumption: long-term averages from Ketchum (written communication, 2023), the satellite method of Ketchum and others (2023). Shortfall: modeled natural minus measured, average of 1987–2015 calendar years with complete data. *Wisdom is measured only April to October, so its shortfall is for those months. The two sources average over somewhat different years, so treat the shares as approximate.</p>
+    <p>On the Jefferson, crops account for about <b data-draw="stat" data-source="irrigation_gauges" data-field="pct_of_annual_shortfall" data-where="site=06036650" data-fmt="pct">—</b> of the shortfall, and on the Big Hole near Melrose about <b data-draw="stat" data-source="irrigation_gauges" data-field="pct_of_annual_shortfall" data-where="site=06025500" data-fmt="pct">—</b>, compared with about half at Logan. These data can't say what makes up the rest, but three things likely contribute:</p>
+    <ul>
+      <li><b>Irrigated land the satellite map misses.</b> The map shows about <b data-draw="stat" data-source="irrigation_gauges" data-field="irrigated_acres" data-where="site=06025500" data-fmt="int">—</b> irrigated acres above Melrose. That seems low for a valley of flood-irrigated hay meadows, and the map's authors note that it tends to miss lightly irrigated land and to confuse irrigated meadows with wetlands (Ketchum and others, 2020).</li>
+      <li><b>The model overestimating natural flow.</b> Near Melrose, which has no reservoir upstream, measured flow is only <b data-draw="stat" data-source="gauge_summary" data-field="fallwinter_pct" data-where="site=06025500" data-fmt="pct">—</b> of natural from October to March, when crops use almost no water. A gap that persists through winter points at least partly to the model.</li>
+      <li><b>Reservoirs and other losses.</b> Below Ennis Lake and on the Jefferson, part of the gap is reservoir evaporation, and canals lose water to seepage and evaporation before it reaches a field.</li>
+    </ul>
+  </section>
+
+  <section id="all-gauges">
+    <h2>Summer share of natural flow at every gauge</h2>
+    <p>The Beaverhead from Dillon down and the Red Rock near Dell carry the smallest shares, under a third of natural summer flow, and the lower Ruby and the Jefferson carry half or less. Gauges in Yellowstone National Park and on the upper Madison and Gallatin sit near 100%. Gauges just below a reservoir can read above 100% in summer, because stored spring water is released then for irrigation downstream.</p>
+    <div class="mh-chart mh-tall" id="chart-gauges" data-draw="chart-gauges" data-source="gauge_summary"></div>
+    <p class="mh-cap">July–September measured volume as a share of modeled natural volume, over each gauge's own years of record within 1950–2015. Hollow dots: reservoirs upstream store at least 2% of the river's average annual natural flow, from the National Inventory of Dams, plus Lima and Hyalite Reservoirs, which the public inventory lacks. Gray dot: Madison River above the powerplant, which sits below Madison Dam but above its powerplant and likely carries only part of the river.</p>
+  </section>
+
+  <section id="table">
+    <h2>All 48 gauges</h2>
+    <p>Shares are measured as a percentage of modeled natural flow for each season. "Below model band" is the share of summer months in which measured flow fell below the model's low (10th-percentile) estimate. Trends are shown only for gauges with at least 25 complete summers.</p>
+    <div class="mh-wrap">
+      <table data-source="gauge_summary" data-row-key="site">
+        <thead>
+          <tr>
+            <th class="l" data-field="name">Gauge</th>
+            <th class="l" data-field="site">USGS</th>
+            <th data-field="summer_years">Summers</th>
+            <th data-field="annual_pct">Annual</th>
+            <th data-field="spring_pct">Apr–Jun</th>
+            <th data-field="summer_pct">Jul–Sep</th>
+            <th data-field="fallwinter_pct">Oct–Mar</th>
+            <th data-field="summer_depletion_af">Summer shortfall (acre-ft)</th>
+            <th data-field="summer_below_band_pct">Below model band</th>
+            <th data-field="trend_pts_per_decade">Summer trend (pts/decade)</th>
+            <th data-field="trend_p">Trend p</th>
+            <th class="l" data-field="dam">Reservoir upstream</th>
+          </tr>
+        </thead>
+        <tbody data-draw="gauge-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="limits">
+    <h2>What these numbers can and can't tell you</h2>
+    <ul>
+      <li>Natural flow here is a model estimate, not a measurement. It comes from a statistical model trained on gauges with little human influence, and its uncertainty is wide at heavily used gauges like Logan.</li>
+      <li>Gauges that are nearly unaffected by water use (Gateway, the upper Madison, the Firehole and Gibbon) match the model almost exactly, likely because the model was built partly from them. Their match says little about the model's accuracy elsewhere.</li>
+      <li>The shortfall is natural minus measured. It combines diversions, crop and reservoir evaporation, groundwater pumping and water held in storage, minus water that returns to the river. It is not an estimate of water use, and it does not say who used the water.</li>
+      <li>Below a dam, the gap includes water stored in one season and released in another. Reservoir labels come from the National Inventory of Dams: a gauge is labeled when the reservoirs upstream of it store at least 2% of its average annual natural flow. Lima and Hyalite Dams are missing from the public inventory; they were added from the Red Rock gauge's name and from Hyalite Creek's flow pattern.</li>
+      <li>Each gauge is matched to a model stream reach. Where the reach drains more than 5% more or less area than the gauge, the model's flows are scaled by the ratio of the two areas; this applies to four small gauges (Birch Creek, Whitetail Creek, the Firehole at Old Faithful and the Gibbon near West Yellowstone). Two pairs of gauges share one model reach.</li>
+      <li>Every figure on this page was recomputed from the raw downloads by a separate check script (09_verify.py) that shares no code with the analysis.</li>
+      <li>Gauges cover different years, so compare shares between gauges with care. The natural estimates end in 2015; later years have measured flow only.</li>
+    </ul>
+    <p class="mh-cap">Sources: USGS National Water Information System daily values; Miller, Carlisle, Wolock and Wieczorek (2018), Natural Monthly Flow Estimates for the Conterminous United States, 1950–2015, USGS data release, doi:10.5066/F7CC0ZMG. Irrigation crop consumption: Ketchum, Hoylman, Huntington, Brinkerhoff and Jencso (2023), Irrigation intensification impacts sustainability of streamflow in the Western United States, Communications Earth &amp; Environment 4:479, data doi:10.5281/zenodo.10119415, and long-term averages for each gauge sent by D. Ketchum (written communication, 2023). Irrigated-land mapping: Ketchum, Jencso, Maneta, Melton, Jones and Huntington (2020), IrrMapper: a machine learning approach for high resolution mapping of irrigated agriculture across the Western U.S., Remote Sensing 12:2328. Every figure on this page links to the file it came from, including the analysis code.</p>
+  </section>
+</div>
+
+<script>
+  // ---------- shared helpers (scripts share through window)
+  window.MH = window.MH || {};
+  MH.fmt = {
+    pct: (v) => `${v}%`,
+    int: (v) => d3.format(',')(Math.abs(v)).replace(/^/, v < 0 ? '-' : ''),
+    signed: (v) => (v < 0 ? '-' : '+') + d3.format(',')(Math.abs(v)),
+    dec1: (v) => (v < 0 ? '-' : '') + Math.abs(v).toFixed(1),
+    dec2: (v) => (v < 0 ? '-' : '') + Math.abs(v).toFixed(2),
+  };
+  MH.where = (s) => (s || '').split('&').filter(Boolean).map((p) => p.split('=').map(decodeURIComponent));
+  MH.failed = (el, d) => {
+    if (d.status === 'error') { el.replaceChildren(Object.assign(document.createElement('p'), {className: 'mh-fail', textContent: 'This chart could not load its data.'})); return true; }
+    if (d.status !== 'ok') { el.textContent = '—'; return true; }
+    return false;
+  };
+  MH.tip = (el) => {
+    const t = document.createElement('div'); t.className = 'mh-tip'; t.hidden = true; el.appendChild(t);
+    return {
+      show(ev, lines) {
+        t.replaceChildren(...lines.map(([label, value], i) => {
+          const row = document.createElement('div');
+          if (i === 0) { const b = document.createElement('b'); b.textContent = label; row.appendChild(b); }
+          else { const s = document.createElement('span'); s.textContent = label + ' '; row.append(s, value); }
+          return row;
+        }));
+        t.hidden = false;
+        const r = el.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+        const w = t.offsetWidth, h = t.offsetHeight;
+        t.style.left = Math.max(0, Math.min(r.width - w, x + 12 > r.width - w ? x - w - 12 : x + 12)) + 'px';
+        t.style.top = Math.max(0, y - h - 10) + 'px';
+      },
+      hide() { t.hidden = true; },
+    };
+  };
+  MH.svg = (el, W, H, label) => d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`)
+    .attr('role', 'img').attr('aria-label', label);
+
+  // ---------- worked-out values
+  dash.calc('logan_terciles', {
+    title: 'Logan summers by year type',
+    description: 'Median summer share of natural flow and median summer shortfall at Logan, for the driest, middle and wettest thirds of 1950-2015.',
+    inputs: ['logan_years'],
+    fn: (years) => ['Dry third', 'Middle third', 'Wet third'].map((t) => {
+      const rs = years.filter((r) => r.year_type === t);
+      return {year_type: t, years: rs.length,
+        median_share_pct: Math.round(d3.median(rs, (r) => r.ratio_pct)),
+        median_shortfall_af: Math.round(d3.median(rs, (r) => r.depletion_af) / 100) * 100};
+    }),
+  });
+  dash.calc('tf_total', {
+    title: 'Combined summer shortfall at Three Forks',
+    description: 'Sum of the Jefferson, Madison and Gallatin outlets’ average July-September shortfall, acre-feet, 1979-2015.',
+    inputs: ['three_forks'],
+    fn: (rivers) => d3.sum(rivers, (r) => r.depletion_af),
+  });
+  dash.calc('tf_share', {
+    title: 'Share of the combined summer shortfall',
+    description: 'Each outlet’s July-September shortfall as a share of the three rivers’ total, 1979-2015.',
+    inputs: ['three_forks'],
+    fn: (rivers) => {
+      const total = d3.sum(rivers, (r) => r.depletion_af);
+      return rivers.map((r) => ({river: r.river, share_of_shortfall_pct: Math.round(100 * r.depletion_af / total)}));
+    },
+  });
+
+  // ---------- numbers inside sentences: each element names its source, field, row and format
+  dash.draw('stat', (el) => {
+    const d = dash.data(el.dataset.source);
+    if (d.status !== 'ok') { el.textContent = '—'; return; }
+    const f = MH.fmt[el.dataset.fmt || 'int'];
+    if (!el.dataset.field) { el.textContent = f(d.data); return; }
+    const conds = MH.where(el.dataset.where);
+    const row = d.data.find((r) => conds.every(([k, v]) => String(r[k]) === v));
+    el.textContent = row && row[el.dataset.field] != null ? f(row[el.dataset.field]) : '—';
+  });
+
+  // ---------- chart: share of natural by month, Gateway and Logan
+  dash.draw('chart-months', (el) => {
+    const d = dash.data('gallatin_by_month');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const W = Math.max(320, el.clientWidth), H = 300, m = {t: 14, r: 66, b: 26, l: 46};
+    const gw = d.data.filter((r) => r.gauge === 'Gateway'), lg = d.data.filter((r) => r.gauge === 'Logan');
+    const x = d3.scalePoint().domain(lg.map((r) => r.month_name)).range([m.l, W - m.r]).padding(0.4);
+    const y = d3.scaleLinear().domain([0, Math.max(140, d3.max(lg, (r) => r.ratio_p75_pct) + 5)]).nice().range([H - m.b, m.t]);
+    const svg = MH.svg(el, W, H, 'Measured flow as a percentage of modeled natural flow, by month, at Gallatin Gateway and Logan');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat((v) => v + '%'))
+      .call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0).tickPadding(8))
+      .call((g) => g.selectAll('text').filter((t, i) => W < 520 && i % 2).remove());
+    svg.append('line').attr('class', 'mh-ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(100)).attr('y2', y(100));
+    const cGw = dash.colors[0], cLg = dash.colors[1];
+    svg.append('path').datum(lg).style('fill', cLg).style('opacity', 0.14)
+      .attr('d', d3.area().x((r) => x(r.month_name)).y0((r) => y(r.ratio_p25_pct)).y1((r) => y(r.ratio_p75_pct)));
+    [[gw, cGw, 'Gateway'], [lg, cLg, 'Logan']].forEach(([rows, c, name]) => {
+      svg.append('path').datum(rows).style('fill', 'none').style('stroke', c).style('stroke-width', 2)
+        .attr('d', d3.line().x((r) => x(r.month_name)).y((r) => y(r.ratio_pct)));
+      svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 3.5)
+        .attr('cx', (r) => x(r.month_name)).attr('cy', (r) => y(r.ratio_pct)).style('fill', c);
+    });
+    // end labels, kept apart
+    const ends = [[gw.at(-1), 'Gateway', cGw], [lg.at(-1), 'Logan', cLg]].map(([r, n, c]) => ({n, c, y: y(r.ratio_pct)}));
+    if (Math.abs(ends[0].y - ends[1].y) < 14) { const mid = (ends[0].y + ends[1].y) / 2; ends.sort((a, b) => a.y - b.y); ends[0].y = mid - 7; ends[1].y = mid + 7; }
+    ends.forEach((e) => svg.append('text').attr('class', 'mh-strong').attr('x', W - m.r + 8).attr('y', e.y).attr('dy', '0.35em').style('fill', e.c).text(e.n));
+    const tip = MH.tip(el);
+    const step = x.step();
+    svg.append('g').selectAll('rect').data(lg).join('rect')
+      .attr('x', (r) => x(r.month_name) - step / 2).attr('width', step).attr('y', m.t).attr('height', H - m.t - m.b)
+      .style('fill', 'transparent')
+      .on('pointermove', (ev, r) => {
+        const g = gw.find((v) => v.month === r.month);
+        tip.show(ev, [[r.month_name, ''], ['Gateway', `${g.ratio_pct}% (${d3.format(',')(g.measured_cfs)} of ${d3.format(',')(g.natural_cfs)} cfs)`],
+          ['Logan', `${r.ratio_pct}% (${d3.format(',')(r.measured_cfs)} of ${d3.format(',')(r.natural_cfs)} cfs)`],
+          ['Logan middle half of years', `${r.ratio_p25_pct}–${r.ratio_p75_pct}%`]]);
+      })
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- chart: valley reach gain, measured vs natural
+  dash.draw('chart-reach', (el) => {
+    const d = dash.data('valley_reach');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const rows = d.data, W = Math.max(320, el.clientWidth), H = 300, m = {t: 30, r: 12, b: 26, l: 54};
+    const x0 = d3.scaleBand().domain(rows.map((r) => r.month_name)).range([m.l, W - m.r]).paddingInner(0.25).paddingOuter(0.1);
+    const x1 = d3.scaleBand().domain(['natural', 'measured']).range([0, x0.bandwidth()]).padding(0.08);
+    const ext = d3.extent(rows.flatMap((r) => [r.gain_measured_cfs, r.gain_natural_cfs]));
+    const y = d3.scaleLinear().domain([Math.min(0, ext[0]), Math.max(0, ext[1])]).nice().range([H - m.b, m.t]);
+    const svg = MH.svg(el, W, H, 'Flow gained between Gallatin Gateway and Logan by month, modeled natural versus measured');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(d3.format(',')))
+      .call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x0).tickSize(0).tickPadding(8))
+      .call((g) => g.select('.domain').remove())
+      .call((g) => g.selectAll('text').filter((t, i) => W < 520 && i % 2).remove());
+    svg.append('line').style('stroke', 'var(--cds-chart-axis)').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0));
+    const col = {natural: 'var(--cds-chart-muted)', measured: dash.colors[1]};
+    const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (r) => `translate(${x0(r.month_name)},0)`);
+    g.selectAll('rect').data((r) => [['natural', r.gain_natural_cfs], ['measured', r.gain_measured_cfs]]).join('rect')
+      .attr('x', ([k]) => x1(k)).attr('width', x1.bandwidth())
+      .attr('y', ([, v]) => y(Math.max(0, v))).attr('height', ([, v]) => Math.abs(y(v) - y(0)))
+      .style('fill', ([k]) => col[k]);
+    const key = svg.append('g').attr('transform', `translate(${m.l},10)`);
+    [['natural', 'Modeled natural gain'], ['measured', 'Measured gain']].forEach(([k, label], i) => {
+      const gg = key.append('g').attr('transform', `translate(${i * 170},0)`);
+      gg.append('rect').attr('width', 10).attr('height', 10).attr('y', -5).style('fill', col[k]);
+      gg.append('text').attr('class', 'mh-lab').attr('x', 15).attr('dy', '0.35em').text(label);
+    });
+    svg.append('text').attr('class', 'mh-lab').attr('x', 4).attr('y', m.t - 6).text('cfs');
+    const tip = MH.tip(el);
+    svg.append('g').selectAll('rect').data(rows).join('rect')
+      .attr('x', (r) => x0(r.month_name)).attr('width', x0.bandwidth()).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[r.month_name, ''],
+        ['Modeled natural gain', `${d3.format(',')(r.gain_natural_cfs)} cfs`],
+        ['Measured gain', `${d3.format(',')(r.gain_measured_cfs)} cfs`],
+        ['Years', r.years]]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- chart: Logan summer share, year by year
+  dash.draw('chart-years', (el) => {
+    const d = dash.data('logan_years');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const rows = d.data, W = Math.max(320, el.clientWidth), H = 300, m = {t: 30, r: 12, b: 26, l: 46};
+    const x = d3.scaleLinear().domain(d3.extent(rows, (r) => r.year)).range([m.l + 6, W - m.r - 6]);
+    const y = d3.scaleLinear().domain([0, Math.max(110, d3.max(rows, (r) => r.ratio_pct) + 5)]).nice().range([H - m.b, m.t]);
+    const svg = MH.svg(el, W, H, 'Summer flow at Logan as a percentage of modeled natural flow, each year 1950 to 2015');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat((v) => v + '%'))
+      .call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(W < 520 ? 4 : 7).tickFormat(d3.format('d')).tickSize(0).tickPadding(8));
+    svg.append('line').attr('class', 'mh-ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(100)).attr('y2', y(100));
+    const types = ['Dry third', 'Middle third', 'Wet third'];
+    const c = {'Dry third': dash.colors[1], 'Middle third': 'var(--cds-chart-muted)', 'Wet third': dash.colors[0]};
+    svg.append('path').datum(rows).style('fill', 'none').style('stroke', 'var(--cds-chart-grid)').style('stroke-width', 1)
+      .attr('d', d3.line().x((r) => x(r.year)).y((r) => y(r.ratio_pct)));
+    svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 4)
+      .attr('cx', (r) => x(r.year)).attr('cy', (r) => y(r.ratio_pct)).style('fill', (r) => c[r.year_type]);
+    const key = svg.append('g').attr('transform', `translate(${m.l},10)`);
+    types.forEach((t, i) => {
+      const gg = key.append('g').attr('transform', `translate(${i * 110},0)`);
+      gg.append('circle').attr('r', 4.5).style('fill', c[t]);
+      gg.append('text').attr('class', 'mh-lab').attr('x', 9).attr('dy', '0.35em').text(t.replace(' third', ' years'));
+    });
+    const tip = MH.tip(el);
+    svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 9)
+      .attr('cx', (r) => x(r.year)).attr('cy', (r) => y(r.ratio_pct)).style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[String(r.year), ''], ['Share of natural', `${r.ratio_pct}%`],
+        ['Summer shortfall', `${d3.format(',')(r.depletion_af)} acre-ft`], ['Year type', r.year_type.replace(' third', '')]]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- chart: the three outlets at Three Forks
+  dash.draw('chart-tf', (el) => {
+    const d = dash.data('three_forks');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const rows = d.data, W = Math.max(320, el.clientWidth), rowH = 44, m = {t: 6, r: 16, b: 24, l: Math.min(200, W * 0.38)};
+    const H = m.t + m.b + rows.length * rowH;
+    const x = d3.scaleLinear().domain([0, d3.max(rows, (r) => r.natural_af)]).nice().range([m.l, W - m.r]);
+    const svg = MH.svg(el, W, H, 'Average summer volume at the three rivers meeting at Three Forks, modeled natural versus measured');
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(W < 520 ? 3 : 5).tickSize(-(H - m.t - m.b)).tickFormat((v) => d3.format(',')(v / 1000) + 'k'))
+      .call((g) => g.select('.domain').remove());
+    const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (r, i) => `translate(0,${m.t + i * rowH})`);
+    g.append('rect').attr('x', m.l).attr('y', 8).attr('height', 24).attr('width', (r) => x(r.natural_af) - m.l).style('fill', 'var(--cds-chart-muted)').style('opacity', 0.45);
+    g.append('rect').attr('x', m.l).attr('y', 13).attr('height', 14).attr('width', (r) => x(r.measured_af) - m.l).style('fill', dash.colors[1]);
+    g.append('text').attr('class', 'mh-strong').attr('x', m.l - 8).attr('y', 20).attr('dy', '0.35em').attr('text-anchor', 'end').text((r) => r.river);
+    const tip = MH.tip(el);
+    g.append('rect').attr('x', 0).attr('width', W).attr('y', 4).attr('height', rowH - 8).style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[r.river, ''], ['Modeled natural', `${d3.format(',')(r.natural_af)} acre-ft`],
+        ['Measured', `${d3.format(',')(r.measured_af)} acre-ft (${r.measured_pct}%)`], ['Shortfall', `${d3.format(',')(r.depletion_af)} acre-ft`]]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- chart: every gauge's summer share, grouped by basin
+  dash.draw('chart-gauges', (el) => {
+    const d = dash.data('gauge_summary');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const rows = d.data.filter((r) => r.summer_pct != null);
+    const basins = [...new Set(rows.map((r) => r.basin))];
+    const W = Math.max(320, el.clientWidth), rowH = 16, headH = 24, m = {t: 22, r: 18, b: 6, l: Math.min(300, W * 0.5)};
+    let yy = m.t; const pos = new Map(), heads = [];
+    basins.forEach((b) => { heads.push([b, yy + 14]); yy += headH; rows.filter((r) => r.basin === b).forEach((r) => { pos.set(r.site, yy + rowH / 2); yy += rowH; }); });
+    const H = yy + m.b;
+    el.style.minHeight = H + 'px';
+    const x = d3.scaleLinear().domain([0, Math.max(120, d3.max(rows, (r) => r.summer_pct) + 5)]).nice().range([m.l, W - m.r]);
+    const svg = MH.svg(el, W, H, 'Summer measured flow as a percentage of modeled natural flow at each of 48 gauges, grouped by basin');
+    svg.append('g').attr('transform', `translate(0,${m.t - 4})`).call(d3.axisTop(x).ticks(W < 520 ? 3 : 6).tickSize(-(H - m.t - m.b)).tickFormat((v) => v + '%'))
+      .call((g) => g.select('.domain').remove());
+    svg.append('line').attr('class', 'mh-ref').attr('x1', x(100)).attr('x2', x(100)).attr('y1', m.t - 4).attr('y2', H - m.b);
+    heads.forEach(([b, hy]) => svg.append('text').attr('class', 'mh-strong').attr('x', 0).attr('y', hy).style('font-weight', 'var(--cds-font-weight-medium)').text(b));
+    const maxChars = Math.floor((m.l - 14) / 6.4);
+    svg.append('g').selectAll('text').data(rows).join('text').attr('class', 'mh-lab').attr('x', 10).attr('y', (r) => pos.get(r.site)).attr('dy', '0.35em')
+      .text((r) => (r.name.length > maxChars ? r.name.slice(0, maxChars - 1) + '…' : r.name));
+    const c = dash.colors[0];
+    svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 4.5)
+      .attr('cx', (r) => x(r.summer_pct)).attr('cy', (r) => pos.get(r.site))
+      .style('fill', (r) => (r.note ? 'var(--cds-chart-muted)' : r.dam ? 'var(--color-bg)' : c))
+      .style('stroke', (r) => (r.note ? 'var(--cds-chart-muted)' : c)).style('stroke-width', 1.6);
+    const tip = MH.tip(el);
+    svg.append('g').selectAll('rect').data(rows).join('rect').attr('x', 0).attr('width', W).attr('y', (r) => pos.get(r.site) - rowH / 2).attr('height', rowH)
+      .style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[r.name, ''], ['USGS', r.site], ['Summer share of natural', `${r.summer_pct}%`],
+        ['Annual share', `${r.annual_pct}%`], ['Summer shortfall', `${d3.format(',')(r.summer_depletion_af)} acre-ft`],
+        ['Summers of record', r.summer_years], ...(r.dam ? [['Reservoir', r.dam]] : []), ...(r.note ? [['Note', r.note]] : [])]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- table: Logan budget split at Gateway
+  dash.draw('split-rows', (tb) => {
+    const d = dash.data('logan_split');
+    tb.replaceChildren();
+    if (d.status !== 'ok') { const td = tb.insertRow().insertCell(); td.colSpan = 5; td.className = 'l'; td.textContent = d.status === 'error' ? 'This table could not load its data.' : '—'; return; }
+    d.data.forEach((r) => {
+      const tr = tb.insertRow(); tr.dataset.key = r.part;
+      [[r.part, 'l'], [MH.fmt.int(r.area_sqmi)], [MH.fmt.int(r.natural_af)], [MH.fmt.int(r.measured_af)], [MH.fmt.int(r.gap_af)]]
+        .forEach(([v, cls]) => { const td = tr.insertCell(); td.textContent = v; if (cls) td.className = cls; });
+    });
+  });
+
+  // ---------- table: crop consumption vs shortfall at the six gauges in the irrigation study
+  dash.draw('irrigation-rows', (tb) => {
+    const d = dash.data('irrigation_gauges');
+    tb.replaceChildren();
+    if (d.status !== 'ok') { const td = tb.insertRow().insertCell(); td.colSpan = 6; td.className = 'l'; td.textContent = d.status === 'error' ? 'This table could not load its data.' : '—'; return; }
+    d.data.forEach((r) => {
+      const seasonal = r.annual_shortfall_af == null;
+      const gap = seasonal ? r.aproct_shortfall_af : r.annual_shortfall_af;
+      const share = seasonal ? r.pct_of_aproct_shortfall : r.pct_of_annual_shortfall;
+      const tr = tb.insertRow(); tr.dataset.key = r.site;
+      [[r.name + (seasonal ? '*' : ''), 'l'], [MH.fmt.int(r.irrigated_acres)], [MH.fmt.dec1(r.irrigated_pct) + '%'],
+       [MH.fmt.int(r.crop_consumption_af)], [MH.fmt.int(gap)], [MH.fmt.pct(share)]]
+        .forEach(([v, cls]) => { const td = tr.insertCell(); td.textContent = v; if (cls) td.className = cls; });
+    });
+  });
+
+  // ---------- chart: valley shortfall vs crop consumption, by month
+  dash.draw('chart-budget', (el) => {
+    const d = dash.data('valley_budget_month');
+    if (MH.failed(el, d)) return;
+    el.replaceChildren();
+    const rows = d.data, W = Math.max(320, el.clientWidth), H = 300, m = {t: 30, r: 12, b: 26, l: 62};
+    const keys = [['gap_af', 'Valley shortfall', dash.colors[1]], ['crop_consumption_af', 'Crop consumption', dash.colors[0]]];
+    const x0 = d3.scaleBand().domain(rows.map((r) => r.month_name)).range([m.l, W - m.r]).paddingInner(0.25).paddingOuter(0.1);
+    const x1 = d3.scaleBand().domain(keys.map((k) => k[0])).range([0, x0.bandwidth()]).padding(0.08);
+    const ext = d3.extent(rows.flatMap((r) => keys.map((k) => r[k[0]])));
+    const y = d3.scaleLinear().domain([Math.min(0, ext[0]), Math.max(0, ext[1])]).nice().range([H - m.b, m.t]);
+    const svg = MH.svg(el, W, H, 'Valley shortfall from natural flow and irrigation crop consumption by month, Gateway to Logan, 1987 to 2015');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(d3.format(',')))
+      .call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x0).tickSize(0).tickPadding(8))
+      .call((g) => g.select('.domain').remove())
+      .call((g) => g.selectAll('text').filter((t, i) => W < 520 && i % 2).remove());
+    svg.append('line').style('stroke', 'var(--cds-chart-axis)').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0));
+    const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (r) => `translate(${x0(r.month_name)},0)`);
+    g.selectAll('rect').data((r) => keys.map((k) => [k, r[k[0]]])).join('rect')
+      .attr('x', ([k]) => x1(k[0])).attr('width', x1.bandwidth())
+      .attr('y', ([, v]) => y(Math.max(0, v))).attr('height', ([, v]) => Math.abs(y(v) - y(0)))
+      .style('fill', ([k]) => k[2]);
+    const key = svg.append('g').attr('transform', `translate(${m.l},10)`);
+    keys.forEach(([, label, c], i) => {
+      const gg = key.append('g').attr('transform', `translate(${i * 150},0)`);
+      gg.append('rect').attr('width', 10).attr('height', 10).attr('y', -5).style('fill', c);
+      gg.append('text').attr('class', 'mh-lab').attr('x', 15).attr('dy', '0.35em').text(label);
+    });
+    svg.append('text').attr('class', 'mh-lab').attr('x', 4).attr('y', m.t - 6).text('acre-ft');
+    const tip = MH.tip(el), f = d3.format(',');
+    svg.append('g').selectAll('rect').data(rows).join('rect')
+      .attr('x', (r) => x0(r.month_name)).attr('width', x0.bandwidth()).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[r.month_name, ''], ['Modeled natural', `${f(r.natural_af)} acre-ft`],
+        ['Measured', `${f(r.measured_af)} acre-ft`], ['Shortfall', `${f(r.gap_af)} acre-ft`],
+        ['Crop consumption', `${f(r.crop_consumption_af)} acre-ft`], ['Unexplained', `${f(r.unexplained_af)} acre-ft`]]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- Logan water budget: measured plus crop consumption, worked out from the monthly budget
+  dash.calc('logan_budget_lines', {
+    title: 'Logan measured flow plus crop consumption',
+    description: 'For each month, average measured flow at Logan plus satellite-estimated irrigation crop consumption (Ketchum et al. 2023), 1987-2015, acre-feet.',
+    inputs: ['logan_budget_month'],
+    fn: (months) => months.map((r) => ({month: r.month, month_name: r.month_name, measured_plus_crop_af: r.measured_af + r.crop_consumption_af})),
+  });
+  dash.draw('chart-logan-budget', (el) => {
+    const d = dash.data('logan_budget_month'), e = dash.data('logan_budget_lines');
+    if (MH.failed(el, d) || MH.failed(el, e)) return;
+    el.replaceChildren();
+    const rows = d.data.map((r) => ({...r, plus: e.data.find((v) => v.month === r.month).measured_plus_crop_af}));
+    const W = Math.max(320, el.clientWidth), H = 320, m = {t: 30, r: 16, b: 26, l: 62};
+    const x = d3.scalePoint().domain(rows.map((r) => r.month_name)).range([m.l, W - m.r]).padding(0.4);
+    const y = d3.scaleLinear().domain([0, d3.max(rows, (r) => Math.max(r.natural_af, r.plus))]).nice().range([H - m.b, m.t]);
+    const svg = MH.svg(el, W, H, 'Logan monthly water budget: modeled natural flow, measured flow, and measured flow plus irrigation crop consumption, 1987 to 2015');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(d3.format(',')))
+      .call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSize(0).tickPadding(8))
+      .call((g) => g.selectAll('text').filter((t, i) => W < 520 && i % 2).remove());
+    svg.append('text').attr('class', 'mh-lab').attr('x', 4).attr('y', m.t - 6).text('acre-ft');
+    const cNat = dash.colors[0], cMeas = dash.colors[1], cPlus = 'var(--color-ok)';
+    svg.append('path').datum(rows).style('fill', cMeas).style('opacity', 0.13)
+      .attr('d', d3.area().x((r) => x(r.month_name)).y0((r) => y(r.measured_af)).y1((r) => y(Math.max(r.measured_af, r.natural_af))));
+    const series = [['natural_af', 'Modeled natural', cNat, '6 4'], ['measured_af', 'Measured', cMeas, null], ['plus', 'Measured + crop use', cPlus, null]];
+    series.forEach(([k, , c, dash_]) => {
+      svg.append('path').datum(rows).style('fill', 'none').style('stroke', c).style('stroke-width', 2).style('stroke-dasharray', dash_)
+        .attr('d', d3.line().x((r) => x(r.month_name)).y((r) => y(r[k])));
+      svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 3).attr('cx', (r) => x(r.month_name)).attr('cy', (r) => y(r[k])).style('fill', c);
+    });
+    const key = svg.append('g').attr('transform', `translate(${m.l},10)`);
+    series.forEach(([, label, c, dash_], i) => {
+      const gg = key.append('g').attr('transform', `translate(${i * (W < 520 ? 105 : 150)},0)`);
+      gg.append('line').attr('x2', 16).style('stroke', c).style('stroke-width', 2).style('stroke-dasharray', dash_);
+      gg.append('text').attr('class', 'mh-lab').attr('x', 21).attr('dy', '0.35em').text(label);
+    });
+    const tip = MH.tip(el), f = d3.format(','), step = x.step();
+    svg.append('g').selectAll('rect').data(rows).join('rect')
+      .attr('x', (r) => x(r.month_name) - step / 2).attr('width', step).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'transparent')
+      .on('pointermove', (ev, r) => tip.show(ev, [[r.month_name, ''], ['Modeled natural', `${f(r.natural_af)} acre-ft`],
+        ['Measured', `${f(r.measured_af)} acre-ft`], ['Crop consumption', `${f(r.crop_consumption_af)} acre-ft`],
+        ['Measured + crop use', `${f(r.plus)} acre-ft`], ['Missing vs. model', `${f(r.natural_af - r.measured_af)} acre-ft`]]))
+      .on('pointerleave', () => tip.hide());
+  });
+
+  // ---------- table rows
+  dash.draw('gauge-rows', (tb) => {
+    const d = dash.data('gauge_summary');
+    tb.replaceChildren();
+    if (d.status !== 'ok') {
+      const tr = tb.insertRow(), td = tr.insertCell(); td.colSpan = 12; td.className = 'l';
+      td.textContent = d.status === 'error' ? 'The gauge table could not load its data.' : '—';
+      return;
+    }
+    const n = (v, f = (x) => x) => (v == null ? '' : f(v));
+    let basin = null;
+    d.data.forEach((r) => {
+      if (r.basin !== basin) {
+        basin = r.basin;
+        const h = tb.insertRow(), td = h.insertCell(); td.colSpan = 12; td.className = 'mh-basin'; td.textContent = basin;
+      }
+      const tr = tb.insertRow(); tr.dataset.key = r.site;
+      [[r.name, 'l'], [r.site, 'l'], [r.summer_years], [n(r.annual_pct, MH.fmt.pct)], [n(r.spring_pct, MH.fmt.pct)],
+        [n(r.summer_pct, MH.fmt.pct)], [n(r.fallwinter_pct, MH.fmt.pct)], [n(r.summer_depletion_af, MH.fmt.int)],
+        [n(r.summer_below_band_pct, MH.fmt.pct)], [n(r.trend_pts_per_decade, MH.fmt.dec1)], [n(r.trend_p, MH.fmt.dec2)],
+        [r.dam || (r.note ? 'See note' : ''), 'l']].forEach(([v, cls]) => {
+        const td = tr.insertCell(); td.textContent = v; if (cls) td.className = cls;
+      });
+      if (r.note) tr.cells[0].title = r.note;
+    });
+  });
+</script>
+
+<p class="mh-foot">Local copy of the published report. Data files: data/processed/analysis/report/ (made by scripts/06_analysis.py).
+Rebuild with scripts/07_export_report.py.</p>
+</div>
+<script>dash.run();</script>
+</body>
+</html>
